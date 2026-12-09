@@ -1,6 +1,24 @@
-import { useState } from "react";
-import { Save, BookOpen, GraduationCap, Globe, Quote, Lightbulb, Check, FlaskConical, Zap, Info } from "lucide-react";
-import type { AnalysisRecord, Flashcard } from "@/lib/api";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Save,
+  BookOpen,
+  GraduationCap,
+  Globe,
+  Quote,
+  Lightbulb,
+  Check,
+  FlaskConical,
+  Zap,
+  Sparkles,
+  PlusCircle,
+} from "lucide-react";
+import {
+  buildDynamicDraftCards,
+  createFlashcard,
+  type AnalysisRecord,
+  type DraftFlashcard,
+  type Flashcard,
+} from "@/lib/api";
 
 interface AnalysisResultProps {
   record: AnalysisRecord;
@@ -36,6 +54,21 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [savedDraftIds, setSavedDraftIds] = useState<string[]>([]);
+  const [savingDraftId, setSavingDraftId] = useState<string | null>(null);
+  const [savingAllDrafts, setSavingAllDrafts] = useState(false);
+
+  const dynamicDrafts = useMemo(() => buildDynamicDraftCards(record), [record]);
+
+  useEffect(() => {
+    setFront(analysis.suggestedFront || "");
+    setBack(analysis.suggestedBack || "");
+    setTags((analysis.suggestedTags || []).join("، "));
+    setSaved(false);
+    setError(null);
+    setSavedDraftIds([]);
+  }, [record.id, analysis]);
+
   async function handleSave() {
     setError(null);
     if (front.trim().length === 0 || back.trim().length === 0) {
@@ -44,7 +77,6 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
     }
     setSaving(true);
     try {
-      const { createFlashcard } = await import("@/lib/api");
       const tagList = tags
         .split(/[,،]/)
         .map((t) => t.trim())
@@ -65,29 +97,87 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
     }
   }
 
+  async function handleSaveDraft(draft: DraftFlashcard) {
+    if (savedDraftIds.includes(draft.id)) return;
+    setError(null);
+    setSavingDraftId(draft.id);
+    try {
+      const card = await createFlashcard({
+        analysis_id: record.id,
+        front: draft.front,
+        back: draft.back,
+        context_text: record.input_text,
+        tags: draft.tags,
+      });
+      setSavedDraftIds((prev) => [...prev, draft.id]);
+      onSaved(card);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذّر حفظ البطاقة المقترحة.");
+    } finally {
+      setSavingDraftId(null);
+    }
+  }
+
+  async function handleSaveAllDrafts() {
+    const pending = dynamicDrafts.filter((d) => !savedDraftIds.includes(d.id));
+    if (pending.length === 0) return;
+    setError(null);
+    setSavingAllDrafts(true);
+    try {
+      for (const draft of pending) {
+        const card = await createFlashcard({
+          analysis_id: record.id,
+          front: draft.front,
+          back: draft.back,
+          context_text: record.input_text,
+          tags: draft.tags,
+        });
+        setSavedDraftIds((prev) => (prev.includes(draft.id) ? prev : [...prev, draft.id]));
+        onSaved(card);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذّر حفظ جميع البطاقات.");
+    } finally {
+      setSavingAllDrafts(false);
+    }
+  }
+
   return (
     <div className="space-y-5" dir="auto">
       {record.mode === "demo" && (
-        <div role="status" className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
           <FlaskConical className="h-4 w-4 mt-0.5 shrink-0" />
           <span>
             <strong className="font-semibold">وضع المعاينة التجريبي</strong>
-            {record.notice ? ` — ${record.notice}` : " — هذا تحليل من قالب محلي، ويمكنك تعديله وحفظ بطاقته كالمعتاد."}
+            {record.notice
+              ? ` — ${record.notice}`
+              : " — هذا تحليل من قالب محلي، ويمكنك تعديله وحفظ بطاقته كالمعتاد."}
           </span>
         </div>
       )}
       {record.mode === "real" && (
-        <div role="status" className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+        >
           <Zap className="h-4 w-4 shrink-0" />
           <span>تحليل حقيقي مولّد بالذكاء الاصطناعي.</span>
         </div>
       )}
+
       <Section icon={<BookOpen className="h-4 w-4" />} title="النص الأصلي">
-        <p className="text-slate-700 leading-relaxed bg-slate-50 rounded-lg px-4 py-3">{record.input_text}</p>
+        <p className="text-slate-700 leading-relaxed bg-slate-50 rounded-lg px-4 py-3">
+          {record.input_text}
+        </p>
       </Section>
 
       <Section icon={<Lightbulb className="h-4 w-4" />} title="المعنى في السياق">
-        <p className="text-slate-700 leading-relaxed">{analysis.summary || "لا يوجد ملخص."}</p>
+        <p className="text-slate-700 leading-relaxed">
+          {analysis.summary || "لا يوجد ملخص."}
+        </p>
       </Section>
 
       {analysis.keyWords.length > 0 && (
@@ -97,9 +187,15 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
               <li key={i} className="rounded-lg bg-slate-50 px-4 py-3">
                 <p className="font-semibold text-slate-900">
                   {word.text}
-                  {word.translation && <span className="text-teal-700"> — {word.translation}</span>}
+                  {word.translation && (
+                    <span className="text-teal-700"> — {word.translation}</span>
+                  )}
                 </p>
-                {word.note && <p className="mt-1 text-sm text-slate-600 leading-relaxed">{word.note}</p>}
+                {word.note && (
+                  <p className="mt-1 text-sm text-slate-600 leading-relaxed">
+                    {word.note}
+                  </p>
+                )}
               </li>
             ))}
           </ul>
@@ -124,53 +220,66 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
             {analysis.examples.map((ex, i) => (
               <li key={i} className="rounded-lg bg-slate-50 px-4 py-3">
                 <p className="font-medium text-slate-900">{ex.original}</p>
-                {ex.explanation && <p className="mt-1 text-sm text-slate-600 leading-relaxed">{ex.explanation}</p>}
+                {ex.explanation && (
+                  <p className="mt-1 text-sm text-slate-600 leading-relaxed">
+                    {ex.explanation}
+                  </p>
+                )}
               </li>
             ))}
           </ul>
         </Section>
       )}
 
-      <Section icon={<Save className="h-4 w-4" />} title="بطاقة المراجعة (قابلة للتعديل)">
+      <Section icon={<Save className="h-4 w-4" />} title="بطاقة المراجعة الرئيسية (قابلة للتعديل)">
         <div className="space-y-4">
           <div>
-            <label htmlFor="card-front" className="block text-xs font-medium text-slate-600 mb-1.5">وجه البطاقة</label>
+            <label htmlFor="card-front" className="block text-xs font-medium text-slate-600 mb-1.5">
+              وجه البطاقة
+            </label>
             <textarea
               id="card-front"
               value={front}
-              onChange={(e) => { setFront(e.target.value); setSaved(false); }}
+              onChange={(e) => {
+                setFront(e.target.value);
+                setSaved(false);
+              }}
               rows={2}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition resize-y"
               dir="auto"
             />
           </div>
           <div>
-            <label htmlFor="card-back" className="block text-xs font-medium text-slate-600 mb-1.5">ظهر البطاقة</label>
+            <label htmlFor="card-back" className="block text-xs font-medium text-slate-600 mb-1.5">
+              ظهر البطاقة
+            </label>
             <textarea
               id="card-back"
               value={back}
-              onChange={(e) => { setBack(e.target.value); setSaved(false); }}
+              onChange={(e) => {
+                setBack(e.target.value);
+                setSaved(false);
+              }}
               rows={3}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition resize-y"
               dir="auto"
             />
           </div>
           <div>
-            <label htmlFor="card-tags" className="block text-xs font-medium text-slate-600 mb-1.5">الوسوم (افصل بفاصلة)</label>
+            <label htmlFor="card-tags" className="block text-xs font-medium text-slate-600 mb-1.5">
+              الوسوم (افصل بفاصلة)
+            </label>
             <input
               id="card-tags"
               value={tags}
-              onChange={(e) => { setTags(e.target.value); setSaved(false); }}
+              onChange={(e) => {
+                setTags(e.target.value);
+                setSaved(false);
+              }}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition"
               dir="auto"
             />
           </div>
-
-          {error && (
-            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
-              {error}
-            </div>
-          )}
 
           <button
             type="button"
@@ -194,6 +303,84 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
           </button>
         </div>
       </Section>
+
+      {dynamicDrafts.length > 0 && (
+        <Section icon={<Sparkles className="h-4 w-4" />} title="بطاقات ذكية مستخرجة تلقائياً من النص">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+              <p className="text-xs text-slate-500">
+                تم استخراج {dynamicDrafts.length} بطاقات متنوعة من مفردات وقواعد وأمثلة هذا النص.
+              </p>
+              <button
+                type="button"
+                onClick={handleSaveAllDrafts}
+                disabled={savingAllDrafts || savedDraftIds.length === dynamicDrafts.length}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <PlusCircle className="h-3.5 w-3.5" />
+                {savedDraftIds.length === dynamicDrafts.length
+                  ? "تم حفظ جميع البطاقات"
+                  : savingAllDrafts
+                    ? "جارٍ حفظ البطاقات…"
+                    : "حفظ الكل في بطاقاتي"}
+              </button>
+            </div>
+
+            <ul className="space-y-2.5">
+              {dynamicDrafts.map((draft) => {
+                const isDraftSaved = savedDraftIds.includes(draft.id);
+                const isDraftSaving = savingDraftId === draft.id;
+
+                return (
+                  <li
+                    key={draft.id}
+                    className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <span className="inline-block rounded-full bg-teal-100/80 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
+                        {draft.category}
+                      </span>
+                      <p className="font-semibold text-slate-900 text-sm">{draft.front}</p>
+                      <p className="text-xs text-slate-600 whitespace-pre-line leading-relaxed">
+                        {draft.back}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveDraft(draft)}
+                      disabled={isDraftSaved || isDraftSaving || savingAllDrafts}
+                      className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-60"
+                    >
+                      {isDraftSaved ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          محفوظة
+                        </>
+                      ) : isDraftSaving ? (
+                        "جارٍ الحفظ…"
+                      ) : (
+                        <>
+                          <Save className="h-3.5 w-3.5" />
+                          حفظ
+                        </>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </Section>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+        >
+          {error}
+        </div>
+      )}
     </div>
   );
 }
