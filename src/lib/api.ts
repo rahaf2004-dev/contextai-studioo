@@ -1,9 +1,27 @@
-﻿import { createClient } from "@supabase/supabase-js";
+﻿import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
+const rawUrl = import.meta.env.VITE_SUPABASE_URL;
+const rawKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+const supabaseUrl = typeof rawUrl === "string" ? rawUrl.trim() : "";
+const supabaseAnonKey = typeof rawKey === "string" ? rawKey.trim() : "";
+
+let cachedClient: SupabaseClient | null = null;
+
+function getSupabaseClient(): SupabaseClient {
+  if (!supabaseUrl || !supabaseAnonKey) {
+    throw new ApiError(
+      "لم يتم العثور على VITE_SUPABASE_URL أو VITE_SUPABASE_ANON_KEY. تأكدي من إضافتها في ملف .env وفي Netlify.",
+    );
+  }
+  if (!cachedClient) {
+    cachedClient = createClient(supabaseUrl, supabaseAnonKey);
+  }
+  return cachedClient;
+}
+
+export const supabase: SupabaseClient | null =
+  supabaseUrl && supabaseAnonKey ? getSupabaseClient() : null;
 
 export type CardStatus = "new" | "learning" | "mastered";
 
@@ -95,6 +113,12 @@ export async function analyzeViaApi(
   mode: AnalysisMode = "auto",
   maxRetries = 3,
 ): Promise<AnalysisRecord> {
+  if (!supabaseUrl || !supabaseAnonKey) {
+    throw new ApiError(
+      "لم يتم العثور على VITE_SUPABASE_URL أو VITE_SUPABASE_ANON_KEY. تأكدي من إضافتها في ملف .env وفي Netlify.",
+    );
+  }
+
   let attempt = 0;
 
   while (true) {
@@ -224,8 +248,9 @@ export function buildDynamicDraftCards(record: AnalysisRecord): DraftFlashcard[]
 }
 
 export async function listFlashcards(): Promise<Flashcard[]> {
+  const client = getSupabaseClient();
   return handleDb(
-    supabase
+    client
       .from("flashcards")
       .select("*")
       .order("created_at", { ascending: false })
@@ -243,8 +268,9 @@ export interface FlashcardInput {
 }
 
 export async function createFlashcard(input: FlashcardInput): Promise<Flashcard> {
+  const client = getSupabaseClient();
   return handleDb(
-    supabase.from("flashcards").insert(input).select().single(),
+    client.from("flashcards").insert(input).select().single(),
     "تعذّر حفظ البطاقة.",
   );
 }
@@ -253,14 +279,16 @@ export async function updateFlashcard(
   id: string,
   changes: Partial<Pick<Flashcard, "front" | "back" | "status" | "tags">>,
 ): Promise<Flashcard> {
+  const client = getSupabaseClient();
   return handleDb(
-    supabase.from("flashcards").update(changes).eq("id", id).select().single(),
+    client.from("flashcards").update(changes).eq("id", id).select().single(),
     "تعذّر تحديث البطاقة.",
   );
 }
 
 export async function deleteFlashcard(id: string): Promise<void> {
-  const { error } = await supabase.from("flashcards").delete().eq("id", id);
+  const client = getSupabaseClient();
+  const { error } = await client.from("flashcards").delete().eq("id", id);
   if (error) {
     throw new ApiError("تعذّر حذف البطاقة.");
   }
