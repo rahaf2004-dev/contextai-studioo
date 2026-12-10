@@ -17,8 +17,11 @@ import {
   X,
   Copy,
   Tag,
+  Volume2,
+  Square,
 } from "lucide-react";
 import type { CardStatus, Flashcard } from "@/lib/api";
+import { speakText, stopSpeaking } from "@/lib/speech";
 
 const STATUS_META: Record<CardStatus, { label: string; classes: string }> = {
   new: { label: "جديدة", classes: "bg-sky-100 text-sky-800 border-sky-200" },
@@ -70,6 +73,65 @@ function downloadFile(filename: string, content: string, mimeType: string) {
   URL.revokeObjectURL(url);
 }
 
+function SpeakButton({
+  text,
+  id,
+  activeId,
+  setActiveId,
+  label = "استماع",
+}: {
+  text: string;
+  id: string;
+  activeId: string | null;
+  setActiveId: (next: string | null) => void;
+  label?: string;
+}) {
+  const isSpeaking = activeId === id;
+
+  function handleToggle() {
+    if (!text) return;
+    if (isSpeaking) {
+      stopSpeaking();
+      setActiveId(null);
+      return;
+    }
+
+    const started = speakText(text, {
+      onStart: () => setActiveId(id),
+      onEnd: () => setActiveId(null),
+    });
+
+    if (!started) {
+      setActiveId(null);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleToggle}
+      disabled={!text}
+      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition disabled:opacity-40 ${
+        isSpeaking
+          ? "bg-teal-100 text-teal-800"
+          : "text-slate-600 hover:bg-slate-100"
+      }`}
+    >
+      {isSpeaking ? (
+        <>
+          <Square className="h-3.5 w-3.5 fill-current" />
+          <span>إيقاف</span>
+        </>
+      ) : (
+        <>
+          <Volume2 className="h-3.5 w-3.5 text-teal-600" />
+          <span>{label}</span>
+        </>
+      )}
+    </button>
+  );
+}
+
 function CopyButton({ text, label = "نسخ" }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
 
@@ -116,11 +178,12 @@ function StudyDeckModal({
   onUpdate: (id: string, changes: Partial<Flashcard>) => Promise<void>;
 }) {
   const [deck, setDeck] = useState<Flashcard[]>(() =>
-    Array.isArray(cards) ? cards : [],
+    Array.isArray(cards) ? cards : []
   );
   const [index, setIndex] = useState(0);
   const [showBack, setShowBack] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
 
   useEffect(() => {
     setDeck((prev) => {
@@ -134,6 +197,17 @@ function StudyDeckModal({
     });
   }, [cards]);
 
+  useEffect(() => {
+    stopSpeaking();
+    setSpeakingId(null);
+  }, [index, showBack]);
+
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+    };
+  }, []);
+
   const safeIndex = deck.length > 0 ? index % deck.length : 0;
   const current = deck[safeIndex];
   const currentFront = safeStr(current?.front);
@@ -142,6 +216,8 @@ function StudyDeckModal({
   const currentStatus = safeStatus(current?.status);
 
   function handleShuffle() {
+    stopSpeaking();
+    setSpeakingId(null);
     const copy = [...deck];
     for (let i = copy.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -154,11 +230,13 @@ function StudyDeckModal({
 
   async function handleRate(status: CardStatus) {
     if (!current?.id || busy) return;
+    stopSpeaking();
+    setSpeakingId(null);
     setBusy(true);
     try {
       await onUpdate(current.id, { status });
       setDeck((prev) =>
-        prev.map((c) => (c.id === current.id ? { ...c, status } : c)),
+        prev.map((c) => (c.id === current.id ? { ...c, status } : c))
       );
       setShowBack(false);
       setIndex((prev) => (prev + 1 < deck.length ? prev + 1 : 0));
@@ -170,6 +248,7 @@ function StudyDeckModal({
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
+        stopSpeaking();
         onClose();
         return;
       }
@@ -232,7 +311,10 @@ function StudyDeckModal({
               </button>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => {
+                  stopSpeaking();
+                  onClose();
+                }}
                 aria-label="إغلاق جلسة المراجعة"
                 className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
               >
@@ -255,7 +337,15 @@ function StudyDeckModal({
               <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-700">
                 الوجه
               </span>
-              <CopyButton text={currentFront} />
+              <div className="flex items-center gap-1">
+                <SpeakButton
+                  text={currentFront}
+                  id="study-front"
+                  activeId={speakingId}
+                  setActiveId={setSpeakingId}
+                />
+                <CopyButton text={currentFront} />
+              </div>
             </div>
             <p className="text-base font-semibold text-slate-900 leading-relaxed whitespace-pre-line">
               {currentFront}
@@ -268,7 +358,15 @@ function StudyDeckModal({
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   الظهر والشرح
                 </span>
-                <CopyButton text={currentBack} />
+                <div className="flex items-center gap-1">
+                  <SpeakButton
+                    text={currentBack}
+                    id="study-back"
+                    activeId={speakingId}
+                    setActiveId={setSpeakingId}
+                  />
+                  <CopyButton text={currentBack} />
+                </div>
               </div>
               <p className="text-sm text-slate-800 whitespace-pre-line leading-relaxed">
                 {currentBack}
@@ -319,7 +417,13 @@ function FlashcardRow({
   card,
   onUpdate,
   onDelete,
-}: Pick<FlashcardListProps, "onUpdate" | "onDelete"> & { card: Flashcard }) {
+  speakingId,
+  setSpeakingId,
+}: Pick<FlashcardListProps, "onUpdate" | "onDelete"> & {
+  card: Flashcard;
+  speakingId: string | null;
+  setSpeakingId: (next: string | null) => void;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [front, setFront] = useState(() => safeStr(card?.front));
@@ -371,6 +475,7 @@ function FlashcardRow({
   const cardBack = safeStr(card?.back);
   const cardContext = safeTrim(card?.context_text);
   const tags = safeTags(card?.tags);
+  const rowKey = card?.id || cardFront;
 
   return (
     <li className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
@@ -451,9 +556,23 @@ function FlashcardRow({
             </div>
           ) : (
             <div className="space-y-2" dir="auto">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-400">الشرح والإجابة</span>
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
+                  <SpeakButton
+                    text={cardFront}
+                    id={`row-front-${rowKey}`}
+                    activeId={speakingId}
+                    setActiveId={setSpeakingId}
+                    label="نطق الوجه"
+                  />
+                  <SpeakButton
+                    text={cardBack}
+                    id={`row-back-${rowKey}`}
+                    activeId={speakingId}
+                    setActiveId={setSpeakingId}
+                    label="نطق الظهر"
+                  />
                   <CopyButton text={cardFront} label="نسخ الوجه" />
                   <CopyButton text={cardBack} label="نسخ الظهر" />
                 </div>
@@ -538,6 +657,13 @@ export default function FlashcardList({
   const [statusFilter, setStatusFilter] = useState<"all" | CardStatus>("all");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [studying, setStudying] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+    };
+  }, []);
 
   const counts = useMemo(
     () => ({
@@ -548,7 +674,7 @@ export default function FlashcardList({
       mastered: safeCards.filter((c) => safeStatus(c?.status) === "mastered")
         .length,
     }),
-    [safeCards],
+    [safeCards]
   );
 
   const availableTags = useMemo(() => {
@@ -601,7 +727,7 @@ export default function FlashcardList({
     downloadFile(
       "contextai-flashcards.json",
       JSON.stringify(filteredCards, null, 2),
-      "application/json;charset=utf-8",
+      "application/json;charset=utf-8"
     );
   }
 
@@ -669,7 +795,11 @@ export default function FlashcardList({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setStudying(true)}
+              onClick={() => {
+                stopSpeaking();
+                setSpeakingId(null);
+                setStudying(true);
+              }}
               disabled={filteredCards.length === 0}
               className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-teal-700 disabled:opacity-50"
             >
@@ -779,13 +909,15 @@ export default function FlashcardList({
             <FlashcardRow
               key={card?.id || idx}
               card={card}
+              speakingId={speakingId}
+              setSpeakingId={setSpeakingId}
               onUpdate={async (id, changes) => {
                 setActionError(null);
                 try {
                   await onUpdate(id, changes);
                 } catch (err) {
                   setActionError(
-                    err instanceof Error ? err.message : "تعذّر تحديث البطاقة.",
+                    err instanceof Error ? err.message : "تعذّر تحديث البطاقة."
                   );
                 }
               }}
@@ -795,7 +927,7 @@ export default function FlashcardList({
                   await onDelete(id);
                 } catch (err) {
                   setActionError(
-                    err instanceof Error ? err.message : "تعذّر حذف البطاقة.",
+                    err instanceof Error ? err.message : "تعذّر حذف البطاقة."
                   );
                 }
               }}
@@ -807,14 +939,17 @@ export default function FlashcardList({
       {studying && (
         <StudyDeckModal
           cards={filteredCards}
-          onClose={() => setStudying(false)}
+          onClose={() => {
+            stopSpeaking();
+            setStudying(false);
+          }}
           onUpdate={async (id, changes) => {
             setActionError(null);
             try {
               await onUpdate(id, changes);
             } catch (err) {
               setActionError(
-                err instanceof Error ? err.message : "تعذّر تحديث البطاقة.",
+                err instanceof Error ? err.message : "تعذّر تحديث البطاقة."
               );
             }
           }}

@@ -14,6 +14,8 @@ import {
   Copy,
   RotateCcw,
   ArrowUpRight,
+  Volume2,
+  Square,
 } from "lucide-react";
 import {
   buildDynamicDraftCards,
@@ -22,6 +24,7 @@ import {
   type DraftFlashcard,
   type Flashcard,
 } from "@/lib/api";
+import { speakText, stopSpeaking } from "@/lib/speech";
 
 interface AnalysisResultProps {
   record: AnalysisRecord;
@@ -30,6 +33,65 @@ interface AnalysisResultProps {
 
 const safeTrim = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
+
+function SpeakButton({
+  text,
+  id,
+  activeId,
+  setActiveId,
+  label = "استماع",
+}: {
+  text: string;
+  id: string;
+  activeId: string | null;
+  setActiveId: (next: string | null) => void;
+  label?: string;
+}) {
+  const isSpeaking = activeId === id;
+
+  function handleToggle() {
+    if (!text) return;
+    if (isSpeaking) {
+      stopSpeaking();
+      setActiveId(null);
+      return;
+    }
+
+    const started = speakText(text, {
+      onStart: () => setActiveId(id),
+      onEnd: () => setActiveId(null),
+    });
+
+    if (!started) {
+      setActiveId(null);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleToggle}
+      disabled={!text}
+      className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+        isSpeaking
+          ? "bg-teal-100 text-teal-800"
+          : "text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+      }`}
+    >
+      {isSpeaking ? (
+        <>
+          <Square className="h-3 w-3 fill-current" />
+          <span>إيقاف</span>
+        </>
+      ) : (
+        <>
+          <Volume2 className="h-3.5 w-3.5 text-teal-600" />
+          <span>{label}</span>
+        </>
+      )}
+    </button>
+  );
+}
 
 function CopyAction({
   text,
@@ -114,6 +176,7 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
 
   const [savedDraftIds, setSavedDraftIds] = useState<string[]>([]);
   const [savingDraftId, setSavingDraftId] = useState<string | null>(null);
@@ -145,7 +208,15 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
     setError(null);
     setSavedDraftIds([]);
     setBulkProgress(null);
+    stopSpeaking();
+    setSpeakingId(null);
   }, [record.id, record.analysis]);
+
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+    };
+  }, []);
 
   function loadIntoMainCard(
     nextFront: string,
@@ -308,7 +379,17 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
       <Section
         icon={<BookOpen className="h-4 w-4" />}
         title="النص الأصلي"
-        action={<CopyAction text={originalText} />}
+        action={
+          <div className="flex items-center gap-1">
+            <SpeakButton
+              text={originalText}
+              id="original-text"
+              activeId={speakingId}
+              setActiveId={setSpeakingId}
+            />
+            <CopyAction text={originalText} />
+          </div>
+        }
       >
         <p className="text-slate-700 leading-relaxed whitespace-pre-line bg-slate-50 rounded-lg px-4 py-3">
           {originalText}
@@ -349,6 +430,14 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
                       )}
                     </p>
                     <div className="flex items-center gap-1">
+                      {wordText && (
+                        <SpeakButton
+                          text={wordText}
+                          id={`keyword-${i}`}
+                          activeId={speakingId}
+                          setActiveId={setSpeakingId}
+                        />
+                      )}
                       <CopyAction
                         text={
                           wordTranslation
@@ -460,6 +549,14 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
                       {exOriginal}
                     </p>
                     <div className="flex items-center gap-1">
+                      {exOriginal && (
+                        <SpeakButton
+                          text={exOriginal}
+                          id={`example-${i}`}
+                          activeId={speakingId}
+                          setActiveId={setSpeakingId}
+                        />
+                      )}
                       <CopyAction text={exOriginal} />
                       {exOriginal && (
                         <button
