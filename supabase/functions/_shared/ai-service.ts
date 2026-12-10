@@ -198,41 +198,60 @@ export function validateAnalyzeInput(body: unknown): AnalyzeInput & { mode: Anal
 }
 
 async function callProvider(input: AnalyzeInput, apiKey: string): Promise<StructuredAnalysis> {
+  const endpoint =
+  `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
+
   let response: Response;
   try {
-    response = await fetch("https://api.anthropic.com/v1/messages", {
+    response = await fetch(endpoint, 
+      {
       method: "POST",
       headers: {
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
+        "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "claude-sonnet-4-20250514",
-        max_tokens: 2000,
-        messages: [{ role: "user", content: buildPrompt(input) }],
+        contents: [
+          {
+            role: "user",
+            parts: [{ text: buildPrompt(input) }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.3,
+          responseMimeType: "application/json",
+        },
       }),
     });
   } catch {
     throw new AiServiceError("تعذّر الاتصال بخدمة الذكاء الاصطناعي. تحقق من الشبكة وحاول مجدداً.", 502);
   }
 
-  if (!response.ok) {
-    if (response.status === 401 || response.status === 403) {
-      throw new AiServiceError("مفتاح خدمة الذكاء الاصطناعي غير صالح أو منتهي.", 502);
-    }
-    if (response.status === 429) {
-      throw new AiServiceError("تم تجاوز حد الطلبات لخدمة الذكاء الاصطناعي. انتظر قليلاً وحاول مجدداً.", 429);
-    }
-    throw new AiServiceError("أعادت خدمة الذكاء الاصطناعي خطأً غير متوقع.", 502);
+ if (!response.ok) {
+  const errorBody = await response.text().catch(() => "");
+  if (response.status === 400 || response.status === 401 || response.status === 403) {
+    throw new AiServiceError(
+      `مفتاح الذكاء الاصطناعي غير صالح أو غير مفعّل (${response.status}): ${errorBody.slice(0, 180)}`,
+      502,
+    );
   }
+  if (response.status === 429) {
+    throw new AiServiceError(
+      `تم تجاوز حد الطلبات أو الحصة المجانية (429): ${errorBody.slice(0, 180)}`,
+      429,
+    );
+  }
+  throw new AiServiceError(
+    `خطأ من خدمة الذكاء الاصطناعي (${response.status}): ${errorBody.slice(0, 180)}`,
+    502,
+  );
+}
 
   const data = await response.json();
-  const content = Array.isArray(data?.content)
-    ? data.content
-      .filter((block: unknown) => isRecord(block) && block.type === "text")
-      .map((block: { text?: unknown }) => asString(block.text))
-      .join("\n")
+  const parts = data?.candidates?.[0]?.content?.parts;
+  const content = Array.isArray(parts)
+    ? parts
+        .map((part: unknown) => (isRecord(part) ? asString(part.text) : ""))
+        .join("\n")
     : "";
 
   if (content.trim().length === 0) {
@@ -242,7 +261,8 @@ async function callProvider(input: AnalyzeInput, apiKey: string): Promise<Struct
   return parseAnalysis(extractJson(content));
 }
 
-const DEMO_FALLBACK_NOTICE = "يتم الآن عرض تحليل تجريبي من قالب محلي؛ النتيجة الحقيقية تحتاج مفتاح ذكاء اصطناعي صالحاً.";
+const DEMO_FALLBACK_NOTICE =
+  "يتم الآن عرض تحليل تجريبي من قالب محلي؛ النتيجة الحقيقية تحتاج مفتاح ذكاء اصطناعي صالحاً.";
 
 export async function analyzeText(
   input: AnalyzeInput & { mode: AnalysisMode },
@@ -251,12 +271,12 @@ export async function analyzeText(
     return { analysis: buildMockAnalysis(input), mode: "demo" };
   }
 
-  const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
+  const apiKey = Deno.env.get("GEMINI_API_KEY");
   if (!apiKey) {
     return {
       analysis: buildMockAnalysis(input),
       mode: "demo",
-      notice: "لم يتم ضبط مفتاح خدمة الذكاء الاصطناعي (ANTHROPIC_API_KEY) بعد." + DEMO_FALLBACK_NOTICE,
+      notice: "لم يتم ضبط مفتاح خدمة الذكاء الاصطناعي (GEMINI_API_KEY) في Supabase بعد. " + DEMO_FALLBACK_NOTICE,
     };
   }
 

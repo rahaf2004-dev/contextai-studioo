@@ -35,14 +35,15 @@ export interface AnalysisRecord {
 
 export interface Flashcard {
   id: string;
-  analysis_id: string | null;
+  source_analysis_id?: string | null;
+  analysis_id?: string | null;
   front: string;
   back: string;
-  context_text: string | null;
+  context_text?: string | null;
   tags: string[];
-  status: CardStatus;
+  status?: CardStatus;
   created_at: string;
-  updated_at: string;
+  updated_at?: string;
 }
 
 export interface DraftFlashcard {
@@ -261,16 +262,26 @@ export async function listFlashcards(): Promise<Flashcard[]> {
 }
 
 export interface FlashcardInput {
-  analysis_id: string | null;
+  source_analysis_id?: string | null;
+  analysis_id?: string | null;
   front: string;
   back: string;
-  context_text: string | null;
+  context_text?: string | null;
   tags: string[];
 }
 
 export async function createFlashcard(input: FlashcardInput): Promise<Flashcard> {
+  const payload = {
+    front: safeTrim(input.front),
+    back: safeTrim(input.back),
+    tags: Array.isArray(input.tags)
+      ? input.tags.map((t) => safeTrim(t)).filter(Boolean)
+      : [],
+    source_analysis_id: input.source_analysis_id ?? input.analysis_id ?? null,
+  };
+
   return handleDb(
-    supabase.from("flashcards").insert(input).select().single(),
+    supabase.from("flashcards").insert(payload).select().single(),
     "تعذّر حفظ البطاقة.",
   );
 }
