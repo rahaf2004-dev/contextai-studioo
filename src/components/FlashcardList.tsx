@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Layers,
   Loader2,
@@ -25,6 +25,22 @@ const STATUS_META: Record<CardStatus, { label: string; classes: string }> = {
 };
 
 const STATUS_ORDER: CardStatus[] = ["new", "learning", "mastered"];
+
+const safeStr = (value: unknown): string =>
+  typeof value === "string" ? value : "";
+
+const safeTrim = (value: unknown): string =>
+  typeof value === "string" ? value.trim() : "";
+
+const safeTags = (tags: unknown): string[] =>
+  Array.isArray(tags)
+    ? tags.map((t) => safeTrim(t)).filter(Boolean)
+    : [];
+
+const safeStatus = (status: unknown): CardStatus =>
+  status === "new" || status === "learning" || status === "mastered"
+    ? status
+    : "new";
 
 interface FlashcardListProps {
   cards: Flashcard[];
@@ -55,20 +71,25 @@ function StudyDeckModal({
   onClose: () => void;
   onUpdate: (id: string, changes: Partial<Flashcard>) => Promise<void>;
 }) {
-  const [deck, setDeck] = useState<Flashcard[]>(cards);
+  const safeCards = Array.isArray(cards) ? cards : [];
+  const [deck, setDeck] = useState<Flashcard[]>(safeCards);
   const [index, setIndex] = useState(0);
   const [showBack, setShowBack] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setDeck(cards);
+    setDeck(Array.isArray(cards) ? cards : []);
     setIndex(0);
     setShowBack(false);
   }, [cards]);
 
   if (deck.length === 0) return null;
 
-  const current = deck[index];
+  const safeIndex = index < deck.length ? index : 0;
+  const current = deck[safeIndex];
+  const currentFront = safeStr(current?.front);
+  const currentBack = safeStr(current?.back);
+  const currentContext = safeTrim(current?.context_text);
 
   function handleShuffle() {
     const copy = [...deck];
@@ -82,10 +103,13 @@ function StudyDeckModal({
   }
 
   async function handleRate(status: CardStatus) {
+    if (!current?.id) return;
     setBusy(true);
     try {
       await onUpdate(current.id, { status });
-      setDeck((prev) => prev.map((c) => (c.id === current.id ? { ...c, status } : c)));
+      setDeck((prev) =>
+        prev.map((c) => (c.id === current.id ? { ...c, status } : c))
+      );
       setShowBack(false);
       setIndex((prev) => (prev + 1 < deck.length ? prev + 1 : 0));
     } finally {
@@ -106,7 +130,7 @@ function StudyDeckModal({
             <GraduationCap className="h-5 w-5 text-teal-600" />
             <h2 className="font-bold text-slate-900">جلسة مراجعة البطاقات</h2>
             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-              {index + 1} / {deck.length}
+              {safeIndex + 1} / {deck.length}
             </span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -134,7 +158,9 @@ function StudyDeckModal({
             <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-700">
               الوجه
             </span>
-            <p className="text-base font-semibold text-slate-900 leading-relaxed">{current.front}</p>
+            <p className="text-base font-semibold text-slate-900 leading-relaxed">
+              {currentFront}
+            </p>
           </div>
 
           {showBack ? (
@@ -143,11 +169,11 @@ function StudyDeckModal({
                 الظهر والشرح
               </span>
               <p className="text-sm text-slate-800 whitespace-pre-line leading-relaxed">
-                {current.back}
+                {currentBack}
               </p>
-              {current.context_text && (
+              {currentContext && (
                 <p className="rounded-lg bg-white px-3 py-2 text-xs text-slate-500 border border-slate-200/70">
-                  {current.context_text}
+                  {currentContext}
                 </p>
               )}
             </div>
@@ -164,7 +190,9 @@ function StudyDeckModal({
         </div>
 
         <div className="space-y-2">
-          <p className="text-xs font-medium text-slate-500">قيّم إتقانك للانتقال للبطاقة التالية:</p>
+          <p className="text-xs font-medium text-slate-500">
+            قيّم إتقانك للانتقال للبطاقة التالية:
+          </p>
           <div className="grid grid-cols-3 gap-2">
             {STATUS_ORDER.map((status) => (
               <button
@@ -191,16 +219,17 @@ function FlashcardRow({
 }: Pick<FlashcardListProps, "onUpdate" | "onDelete"> & { card: Flashcard }) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [front, setFront] = useState(card.front);
-  const [back, setBack] = useState(card.back);
+  const [front, setFront] = useState(() => safeStr(card?.front));
+  const [back, setBack] = useState(() => safeStr(card?.back));
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setFront(card.front);
-    setBack(card.back);
-  }, [card.front, card.back]);
+    setFront(safeStr(card?.front));
+    setBack(safeStr(card?.back));
+  }, [card?.front, card?.back]);
 
   async function handleStatusChange(status: CardStatus) {
+    if (!card?.id) return;
     setBusy(true);
     try {
       await onUpdate(card.id, { status });
@@ -210,10 +239,13 @@ function FlashcardRow({
   }
 
   async function handleSaveEdit() {
-    if (front.trim().length === 0 || back.trim().length === 0) return;
+    if (!card?.id) return;
+    const cleanFront = safeTrim(front);
+    const cleanBack = safeTrim(back);
+    if (cleanFront.length === 0 || cleanBack.length === 0) return;
     setBusy(true);
     try {
-      await onUpdate(card.id, { front: front.trim(), back: back.trim() });
+      await onUpdate(card.id, { front: cleanFront, back: cleanBack });
       setEditing(false);
     } finally {
       setBusy(false);
@@ -221,6 +253,7 @@ function FlashcardRow({
   }
 
   async function handleDelete() {
+    if (!card?.id) return;
     setBusy(true);
     try {
       await onDelete(card.id);
@@ -229,7 +262,12 @@ function FlashcardRow({
     }
   }
 
-  const meta = STATUS_META[card.status];
+  const cardStatus = safeStatus(card?.status);
+  const meta = STATUS_META[cardStatus];
+  const cardFront = safeStr(card?.front);
+  const cardBack = safeStr(card?.back);
+  const cardContext = safeTrim(card?.context_text);
+  const tags = safeTags(card?.tags);
 
   return (
     <li className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
@@ -240,7 +278,7 @@ function FlashcardRow({
       >
         <span className="flex-1 min-w-0">
           <span className="block truncate font-medium text-slate-900" dir="auto">
-            {card.front}
+            {cardFront}
           </span>
           <span className="mt-1 inline-flex items-center gap-2">
             <span
@@ -248,7 +286,7 @@ function FlashcardRow({
             >
               {meta.label}
             </span>
-            {card.tags.slice(0, 2).map((tag) => (
+            {tags.slice(0, 2).map((tag) => (
               <span
                 key={tag}
                 className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600"
@@ -299,8 +337,8 @@ function FlashcardRow({
                   type="button"
                   onClick={() => {
                     setEditing(false);
-                    setFront(card.front);
-                    setBack(card.back);
+                    setFront(cardFront);
+                    setBack(cardBack);
                   }}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
                 >
@@ -310,15 +348,17 @@ function FlashcardRow({
             </div>
           ) : (
             <div className="space-y-2" dir="auto">
-              <p className="text-slate-900 whitespace-pre-line leading-relaxed">{card.back}</p>
-              {card.context_text && (
+              <p className="text-slate-900 whitespace-pre-line leading-relaxed">
+                {cardBack}
+              </p>
+              {cardContext && (
                 <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-500 italic leading-relaxed">
-                  {card.context_text}
+                  {cardContext}
                 </p>
               )}
-              {card.tags.length > 0 && (
+              {tags.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
-                  {card.tags.map((tag) => (
+                  {tags.map((tag) => (
                     <span
                       key={tag}
                       className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-medium text-teal-800"
@@ -337,10 +377,10 @@ function FlashcardRow({
               <button
                 key={status}
                 type="button"
-                disabled={busy || card.status === status}
+                disabled={busy || cardStatus === status}
                 onClick={() => handleStatusChange(status)}
                 className={`rounded-full border px-2.5 py-1 text-xs font-medium transition disabled:opacity-100 ${
-                  card.status === status
+                  cardStatus === status
                     ? STATUS_META[status].classes
                     : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
                 }`}
@@ -382,6 +422,7 @@ export default function FlashcardList({
   onDelete,
   onNewCard,
 }: FlashcardListProps) {
+  const safeCards = Array.isArray(cards) ? cards : [];
   const [actionError, setActionError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | CardStatus>("all");
@@ -389,37 +430,47 @@ export default function FlashcardList({
 
   const counts = useMemo(
     () => ({
-      all: cards.length,
-      new: cards.filter((c) => c.status === "new").length,
-      learning: cards.filter((c) => c.status === "learning").length,
-      mastered: cards.filter((c) => c.status === "mastered").length,
+      all: safeCards.length,
+      new: safeCards.filter((c) => safeStatus(c?.status) === "new").length,
+      learning: safeCards.filter((c) => safeStatus(c?.status) === "learning").length,
+      mastered: safeCards.filter((c) => safeStatus(c?.status) === "mastered").length,
     }),
-    [cards],
+    [safeCards]
   );
 
   const filteredCards = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return cards.filter((card) => {
-      const matchesStatus = statusFilter === "all" || card.status === statusFilter;
+    const q = safeTrim(query).toLowerCase();
+    return safeCards.filter((card) => {
+      const cardStatus = safeStatus(card?.status);
+      const matchesStatus = statusFilter === "all" || cardStatus === statusFilter;
       if (!matchesStatus) return false;
       if (!q) return true;
+
+      const front = safeStr(card?.front).toLowerCase();
+      const back = safeStr(card?.back).toLowerCase();
+      const contextText = safeStr(card?.context_text).toLowerCase();
+      const tags = safeTags(card?.tags);
+
       return (
-        card.front.toLowerCase().includes(q) ||
-        card.back.toLowerCase().includes(q) ||
-        (card.context_text || "").toLowerCase().includes(q) ||
-        card.tags.some((t) => t.toLowerCase().includes(q))
+        front.includes(q) ||
+        back.includes(q) ||
+        contextText.includes(q) ||
+        tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [cards, query, statusFilter]);
+  }, [safeCards, query, statusFilter]);
 
   function handleExportMarkdown() {
     const md = filteredCards
-      .map(
-        (c, i) =>
-          `### ${i + 1}. ${c.front}\n- **الحالة:** ${STATUS_META[c.status].label}\n- **الإجابة / الشرح:** ${c.back.replace(/\n+/g, " | ")}${
-            c.tags.length ? `\n- **الوسوم:** ${c.tags.join(", ")}` : ""
-          }`,
-      )
+      .map((c, i) => {
+        const st = safeStatus(c?.status);
+        const front = safeStr(c?.front);
+        const back = safeStr(c?.back).replace(/\n+/g, " | ");
+        const tags = safeTags(c?.tags);
+        return `### ${i + 1}. ${front}\n- **الحالة:** ${STATUS_META[st].label}\n- **الإجابة / الشرح:** ${back}${
+          tags.length ? `\n- **الوسوم:** ${tags.join(", ")}` : ""
+        }`;
+      })
       .join("\n\n");
     downloadFile("contextai-flashcards.md", md, "text/markdown;charset=utf-8");
   }
@@ -428,7 +479,7 @@ export default function FlashcardList({
     downloadFile(
       "contextai-flashcards.json",
       JSON.stringify(filteredCards, null, 2),
-      "application/json;charset=utf-8",
+      "application/json;charset=utf-8"
     );
   }
 
@@ -459,12 +510,14 @@ export default function FlashcardList({
     );
   }
 
-  if (cards.length === 0) {
+  if (safeCards.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-slate-300 bg-white/60 px-6 py-12 text-center">
         <Layers className="mx-auto h-10 w-10 text-slate-300" />
         <p className="mt-3 font-medium text-slate-700">لا توجد بطاقات محفوظة بعد</p>
-        <p className="mt-1 text-sm text-slate-500">حلّل نصاً ثم احفظ بطاقة مراجعة لتظهر هنا.</p>
+        <p className="mt-1 text-sm text-slate-500">
+          حلّل نصاً ثم احفظ بطاقة مراجعة لتظهر هنا.
+        </p>
         <button
           type="button"
           onClick={onNewCard}
@@ -565,16 +618,18 @@ export default function FlashcardList({
         </div>
       ) : (
         <ul className="space-y-3">
-          {filteredCards.map((card) => (
+          {filteredCards.map((card, idx) => (
             <FlashcardRow
-              key={card.id}
+              key={card?.id || idx}
               card={card}
               onUpdate={async (id, changes) => {
                 setActionError(null);
                 try {
                   await onUpdate(id, changes);
                 } catch (err) {
-                  setActionError(err instanceof Error ? err.message : "تعذّر تحديث البطاقة.");
+                  setActionError(
+                    err instanceof Error ? err.message : "تعذّر تحديث البطاقة."
+                  );
                 }
               }}
               onDelete={async (id) => {
@@ -582,7 +637,9 @@ export default function FlashcardList({
                 try {
                   await onDelete(id);
                 } catch (err) {
-                  setActionError(err instanceof Error ? err.message : "تعذّر حذف البطاقة.");
+                  setActionError(
+                    err instanceof Error ? err.message : "تعذّر حذف البطاقة."
+                  );
                 }
               }}
             />
@@ -599,7 +656,9 @@ export default function FlashcardList({
             try {
               await onUpdate(id, changes);
             } catch (err) {
-              setActionError(err instanceof Error ? err.message : "تعذّر تحديث البطاقة.");
+              setActionError(
+                err instanceof Error ? err.message : "تعذّر تحديث البطاقة."
+              );
             }
           }}
         />

@@ -1,27 +1,12 @@
-﻿import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@supabase/supabase-js";
 
-const rawUrl = import.meta.env.VITE_SUPABASE_URL;
-const rawKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
 
-const supabaseUrl = typeof rawUrl === "string" ? rawUrl.trim() : "";
-const supabaseAnonKey = typeof rawKey === "string" ? rawKey.trim() : "";
+export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-let cachedClient: SupabaseClient | null = null;
-
-function getSupabaseClient(): SupabaseClient {
-  if (!supabaseUrl || !supabaseAnonKey) {
-    throw new ApiError(
-      "لم يتم العثور على VITE_SUPABASE_URL أو VITE_SUPABASE_ANON_KEY. تأكدي من إضافتها في ملف .env وفي Netlify.",
-    );
-  }
-  if (!cachedClient) {
-    cachedClient = createClient(supabaseUrl, supabaseAnonKey);
-  }
-  return cachedClient;
-}
-
-export const supabase: SupabaseClient | null =
-  supabaseUrl && supabaseAnonKey ? getSupabaseClient() : null;
+const safeTrim = (value: unknown): string =>
+  typeof value === "string" ? value.trim() : "";
 
 export type CardStatus = "new" | "learning" | "mastered";
 
@@ -113,12 +98,6 @@ export async function analyzeViaApi(
   mode: AnalysisMode = "auto",
   maxRetries = 3,
 ): Promise<AnalysisRecord> {
-  if (!supabaseUrl || !supabaseAnonKey) {
-    throw new ApiError(
-      "لم يتم العثور على VITE_SUPABASE_URL أو VITE_SUPABASE_ANON_KEY. تأكدي من إضافتها في ملف .env وفي Netlify.",
-    );
-  }
-
   let attempt = 0;
 
   while (true) {
@@ -189,57 +168,80 @@ export async function analyzeViaApi(
 }
 
 export function buildDynamicDraftCards(record: AnalysisRecord): DraftFlashcard[] {
-  const { analysis, target_language } = record;
+  const analysis = record?.analysis ?? ({} as Partial<StructuredAnalysis>);
+  const targetLang = safeTrim(record?.target_language);
+  const rawSuggestedTags = Array.isArray(analysis.suggestedTags)
+    ? analysis.suggestedTags
+    : [];
+
   const baseTags = Array.from(
-    new Set([...(analysis.suggestedTags || []), target_language].map((t) => t.trim()).filter(Boolean)),
+    new Set(
+      [...rawSuggestedTags, targetLang]
+        .map((t) => safeTrim(t))
+        .filter(Boolean),
+    ),
   );
   const drafts: DraftFlashcard[] = [];
 
-  if (analysis.suggestedFront?.trim() && analysis.suggestedBack?.trim()) {
+  const suggestedFront = safeTrim(analysis.suggestedFront);
+  const suggestedBack = safeTrim(analysis.suggestedBack);
+
+  if (suggestedFront && suggestedBack) {
     drafts.push({
       id: "main-suggested",
       category: "رئيسية",
-      front: analysis.suggestedFront.trim(),
-      back: analysis.suggestedBack.trim(),
+      front: suggestedFront,
+      back: suggestedBack,
       tags: baseTags,
     });
   }
 
-  (analysis.keyWords || []).slice(0, 4).forEach((item, index) => {
-    if (!item.text?.trim()) return;
+  const keyWords = Array.isArray(analysis.keyWords) ? analysis.keyWords : [];
+  keyWords.slice(0, 4).forEach((item, index) => {
+    const wordText = safeTrim(item?.text);
+    if (!wordText) return;
+
+    const wordTranslation = safeTrim(item?.translation);
+    const wordNote = safeTrim(item?.note);
+
     const backParts = [
-      item.translation?.trim() ? `المعنى: ${item.translation.trim()}` : "",
-      item.note?.trim() ? `ملاحظة: ${item.note.trim()}` : "",
+      wordTranslation ? `المعنى: ${wordTranslation}` : "",
+      wordNote ? `ملاحظة: ${wordNote}` : "",
     ].filter(Boolean);
 
     if (backParts.length > 0) {
       drafts.push({
         id: `keyword-${index}`,
         category: "مفردة",
-        front: item.text.trim(),
+        front: wordText,
         back: backParts.join("\n"),
         tags: Array.from(new Set([...baseTags, "مفردات"])),
       });
     }
   });
 
-  if (analysis.grammar?.trim()) {
+  const grammar = safeTrim(analysis.grammar);
+  if (grammar) {
     drafts.push({
       id: "grammar-rule",
       category: "قاعدة",
-      front: `البنية اللغوية في النص (${target_language})`,
-      back: analysis.grammar.trim(),
+      front: targetLang ? `البنية اللغوية في النص (${targetLang})` : "البنية اللغوية في النص",
+      back: grammar,
       tags: Array.from(new Set([...baseTags, "قواعد"])),
     });
   }
 
-  (analysis.examples || []).slice(0, 2).forEach((ex, index) => {
-    if (!ex.original?.trim() || !ex.explanation?.trim()) return;
+  const examples = Array.isArray(analysis.examples) ? analysis.examples : [];
+  examples.slice(0, 2).forEach((ex, index) => {
+    const original = safeTrim(ex?.original);
+    const explanation = safeTrim(ex?.explanation);
+    if (!original || !explanation) return;
+
     drafts.push({
       id: `example-${index}`,
       category: "مثال",
-      front: ex.original.trim(),
-      back: ex.explanation.trim(),
+      front: original,
+      back: explanation,
       tags: Array.from(new Set([...baseTags, "أمثلة"])),
     });
   });
@@ -248,9 +250,8 @@ export function buildDynamicDraftCards(record: AnalysisRecord): DraftFlashcard[]
 }
 
 export async function listFlashcards(): Promise<Flashcard[]> {
-  const client = getSupabaseClient();
   return handleDb(
-    client
+    supabase
       .from("flashcards")
       .select("*")
       .order("created_at", { ascending: false })
@@ -268,9 +269,8 @@ export interface FlashcardInput {
 }
 
 export async function createFlashcard(input: FlashcardInput): Promise<Flashcard> {
-  const client = getSupabaseClient();
   return handleDb(
-    client.from("flashcards").insert(input).select().single(),
+    supabase.from("flashcards").insert(input).select().single(),
     "تعذّر حفظ البطاقة.",
   );
 }
@@ -279,16 +279,14 @@ export async function updateFlashcard(
   id: string,
   changes: Partial<Pick<Flashcard, "front" | "back" | "status" | "tags">>,
 ): Promise<Flashcard> {
-  const client = getSupabaseClient();
   return handleDb(
-    client.from("flashcards").update(changes).eq("id", id).select().single(),
+    supabase.from("flashcards").update(changes).eq("id", id).select().single(),
     "تعذّر تحديث البطاقة.",
   );
 }
 
 export async function deleteFlashcard(id: string): Promise<void> {
-  const client = getSupabaseClient();
-  const { error } = await client.from("flashcards").delete().eq("id", id);
+  const { error } = await supabase.from("flashcards").delete().eq("id", id);
   if (error) {
     throw new ApiError("تعذّر حذف البطاقة.");
   }

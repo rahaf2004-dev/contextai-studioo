@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Save,
   BookOpen,
@@ -25,6 +25,9 @@ interface AnalysisResultProps {
   onSaved: (card: Flashcard) => void;
 }
 
+const safeTrim = (value: unknown): string =>
+  typeof value === "string" ? value.trim() : "";
+
 function Section({
   icon,
   title,
@@ -46,10 +49,18 @@ function Section({
 }
 
 export default function AnalysisResult({ record, onSaved }: AnalysisResultProps) {
-  const analysis = record.analysis;
-  const [front, setFront] = useState(analysis.suggestedFront);
-  const [back, setBack] = useState(analysis.suggestedBack);
-  const [tags, setTags] = useState(analysis.suggestedTags.join("، "));
+  const analysis = record.analysis ?? ({} as AnalysisRecord["analysis"]);
+  const keyWords = Array.isArray(analysis.keyWords) ? analysis.keyWords : [];
+  const examples = Array.isArray(analysis.examples) ? analysis.examples : [];
+  const suggestedTags = Array.isArray(analysis.suggestedTags)
+    ? analysis.suggestedTags
+    : [];
+
+  const [front, setFront] = useState(() => safeTrim(analysis.suggestedFront));
+  const [back, setBack] = useState(() => safeTrim(analysis.suggestedBack));
+  const [tags, setTags] = useState(() =>
+    suggestedTags.map((t) => safeTrim(t)).filter(Boolean).join("، ")
+  );
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,34 +69,51 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
   const [savingDraftId, setSavingDraftId] = useState<string | null>(null);
   const [savingAllDrafts, setSavingAllDrafts] = useState(false);
 
-  const dynamicDrafts = useMemo(() => buildDynamicDraftCards(record), [record]);
+  const dynamicDrafts = useMemo(() => {
+    try {
+      const drafts = buildDynamicDraftCards(record);
+      return Array.isArray(drafts) ? drafts : [];
+    } catch {
+      return [];
+    }
+  }, [record]);
 
   useEffect(() => {
-    setFront(analysis.suggestedFront || "");
-    setBack(analysis.suggestedBack || "");
-    setTags((analysis.suggestedTags || []).join("، "));
+    const nextAnalysis = record.analysis ?? ({} as AnalysisRecord["analysis"]);
+    const nextTags = Array.isArray(nextAnalysis.suggestedTags)
+      ? nextAnalysis.suggestedTags
+      : [];
+
+    setFront(safeTrim(nextAnalysis.suggestedFront));
+    setBack(safeTrim(nextAnalysis.suggestedBack));
+    setTags(nextTags.map((t) => safeTrim(t)).filter(Boolean).join("، "));
     setSaved(false);
     setError(null);
     setSavedDraftIds([]);
-  }, [record.id, analysis]);
+  }, [record.id, record.analysis]);
 
   async function handleSave() {
     setError(null);
-    if (front.trim().length === 0 || back.trim().length === 0) {
+    const cleanFront = safeTrim(front);
+    const cleanBack = safeTrim(back);
+
+    if (cleanFront.length === 0 || cleanBack.length === 0) {
       setError("وجه البطاقة وظهرها مطلوبان قبل الحفظ.");
       return;
     }
+
     setSaving(true);
     try {
-      const tagList = tags
+      const tagList = safeTrim(tags)
         .split(/[,،]/)
-        .map((t) => t.trim())
+        .map((t) => safeTrim(t))
         .filter(Boolean);
+
       const card = await createFlashcard({
         analysis_id: record.id,
-        front: front.trim(),
-        back: back.trim(),
-        context_text: record.input_text,
+        front: cleanFront,
+        back: cleanBack,
+        context_text: safeTrim(record.input_text),
         tags: tagList,
       });
       setSaved(true);
@@ -98,16 +126,18 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
   }
 
   async function handleSaveDraft(draft: DraftFlashcard) {
-    if (savedDraftIds.includes(draft.id)) return;
+    if (!draft?.id || savedDraftIds.includes(draft.id)) return;
     setError(null);
     setSavingDraftId(draft.id);
     try {
       const card = await createFlashcard({
         analysis_id: record.id,
-        front: draft.front,
-        back: draft.back,
-        context_text: record.input_text,
-        tags: draft.tags,
+        front: safeTrim(draft.front),
+        back: safeTrim(draft.back),
+        context_text: safeTrim(record.input_text),
+        tags: Array.isArray(draft.tags)
+          ? draft.tags.map((t) => safeTrim(t)).filter(Boolean)
+          : [],
       });
       setSavedDraftIds((prev) => [...prev, draft.id]);
       onSaved(card);
@@ -119,7 +149,9 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
   }
 
   async function handleSaveAllDrafts() {
-    const pending = dynamicDrafts.filter((d) => !savedDraftIds.includes(d.id));
+    const pending = dynamicDrafts.filter(
+      (d) => d?.id && !savedDraftIds.includes(d.id)
+    );
     if (pending.length === 0) return;
     setError(null);
     setSavingAllDrafts(true);
@@ -127,12 +159,16 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
       for (const draft of pending) {
         const card = await createFlashcard({
           analysis_id: record.id,
-          front: draft.front,
-          back: draft.back,
-          context_text: record.input_text,
-          tags: draft.tags,
+          front: safeTrim(draft.front),
+          back: safeTrim(draft.back),
+          context_text: safeTrim(record.input_text),
+          tags: Array.isArray(draft.tags)
+            ? draft.tags.map((t) => safeTrim(t)).filter(Boolean)
+            : [],
         });
-        setSavedDraftIds((prev) => (prev.includes(draft.id) ? prev : [...prev, draft.id]));
+        setSavedDraftIds((prev) =>
+          prev.includes(draft.id) ? prev : [...prev, draft.id]
+        );
         onSaved(card);
       }
     } catch (err) {
@@ -152,8 +188,8 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
           <FlaskConical className="h-4 w-4 mt-0.5 shrink-0" />
           <span>
             <strong className="font-semibold">وضع المعاينة التجريبي</strong>
-            {record.notice
-              ? ` — ${record.notice}`
+            {safeTrim(record.notice)
+              ? ` — ${safeTrim(record.notice)}`
               : " — هذا تحليل من قالب محلي، ويمكنك تعديله وحفظ بطاقته كالمعتاد."}
           </span>
         </div>
@@ -170,71 +206,92 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
 
       <Section icon={<BookOpen className="h-4 w-4" />} title="النص الأصلي">
         <p className="text-slate-700 leading-relaxed bg-slate-50 rounded-lg px-4 py-3">
-          {record.input_text}
+          {safeTrim(record.input_text)}
         </p>
       </Section>
 
       <Section icon={<Lightbulb className="h-4 w-4" />} title="المعنى في السياق">
         <p className="text-slate-700 leading-relaxed">
-          {analysis.summary || "لا يوجد ملخص."}
+          {safeTrim(analysis.summary) || "لا يوجد ملخص."}
         </p>
       </Section>
 
-      {analysis.keyWords.length > 0 && (
+      {keyWords.length > 0 && (
         <Section icon={<Globe className="h-4 w-4" />} title="مفردات ومقاطع مفتاحية">
           <ul className="space-y-3">
-            {analysis.keyWords.map((word, i) => (
-              <li key={i} className="rounded-lg bg-slate-50 px-4 py-3">
-                <p className="font-semibold text-slate-900">
-                  {word.text}
-                  {word.translation && (
-                    <span className="text-teal-700"> — {word.translation}</span>
-                  )}
-                </p>
-                {word.note && (
-                  <p className="mt-1 text-sm text-slate-600 leading-relaxed">
-                    {word.note}
+            {keyWords.map((word, i) => {
+              const wordText = safeTrim(word?.text);
+              const wordTranslation = safeTrim(word?.translation);
+              const wordNote = safeTrim(word?.note);
+
+              return (
+                <li key={i} className="rounded-lg bg-slate-50 px-4 py-3">
+                  <p className="font-semibold text-slate-900">
+                    {wordText}
+                    {wordTranslation && (
+                      <span className="text-teal-700"> — {wordTranslation}</span>
+                    )}
                   </p>
-                )}
-              </li>
-            ))}
+                  {wordNote && (
+                    <p className="mt-1 text-sm text-slate-600 leading-relaxed">
+                      {wordNote}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </Section>
       )}
 
-      {analysis.grammar && (
+      {safeTrim(analysis.grammar) && (
         <Section icon={<GraduationCap className="h-4 w-4" />} title="البنية اللغوية">
-          <p className="text-slate-700 leading-relaxed">{analysis.grammar}</p>
+          <p className="text-slate-700 leading-relaxed">
+            {safeTrim(analysis.grammar)}
+          </p>
         </Section>
       )}
 
-      {analysis.culturalNotes && (
+      {safeTrim(analysis.culturalNotes) && (
         <Section icon={<Quote className="h-4 w-4" />} title="ملاحظات ثقافية">
-          <p className="text-slate-700 leading-relaxed">{analysis.culturalNotes}</p>
+          <p className="text-slate-700 leading-relaxed">
+            {safeTrim(analysis.culturalNotes)}
+          </p>
         </Section>
       )}
 
-      {analysis.examples.length > 0 && (
+      {examples.length > 0 && (
         <Section icon={<BookOpen className="h-4 w-4" />} title="أمثلة مشابهة">
           <ul className="space-y-3">
-            {analysis.examples.map((ex, i) => (
-              <li key={i} className="rounded-lg bg-slate-50 px-4 py-3">
-                <p className="font-medium text-slate-900">{ex.original}</p>
-                {ex.explanation && (
-                  <p className="mt-1 text-sm text-slate-600 leading-relaxed">
-                    {ex.explanation}
-                  </p>
-                )}
-              </li>
-            ))}
+            {examples.map((ex, i) => {
+              const exOriginal = safeTrim(ex?.original);
+              const exExplanation = safeTrim(ex?.explanation);
+
+              return (
+                <li key={i} className="rounded-lg bg-slate-50 px-4 py-3">
+                  <p className="font-medium text-slate-900">{exOriginal}</p>
+                  {exExplanation && (
+                    <p className="mt-1 text-sm text-slate-600 leading-relaxed">
+                      {exExplanation}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </Section>
       )}
 
-      <Section icon={<Save className="h-4 w-4" />} title="بطاقة المراجعة الرئيسية (قابلة للتعديل)">
+      <Section
+        icon={<Save className="h-4 w-4" />}
+        title="بطاقة المراجعة الرئيسية (قابلة للتعديل)"
+      >
         <div className="space-y-4">
           <div>
-            <label htmlFor="card-front" className="block text-xs font-medium text-slate-600 mb-1.5">
+            <label
+              htmlFor="card-front"
+              className="block text-xs font-medium text-slate-600 mb-1.5"
+            >
               وجه البطاقة
             </label>
             <textarea
@@ -250,7 +307,10 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
             />
           </div>
           <div>
-            <label htmlFor="card-back" className="block text-xs font-medium text-slate-600 mb-1.5">
+            <label
+              htmlFor="card-back"
+              className="block text-xs font-medium text-slate-600 mb-1.5"
+            >
               ظهر البطاقة
             </label>
             <textarea
@@ -266,7 +326,10 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
             />
           </div>
           <div>
-            <label htmlFor="card-tags" className="block text-xs font-medium text-slate-600 mb-1.5">
+            <label
+              htmlFor="card-tags"
+              className="block text-xs font-medium text-slate-600 mb-1.5"
+            >
               الوسوم (افصل بفاصلة)
             </label>
             <input
@@ -305,7 +368,10 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
       </Section>
 
       {dynamicDrafts.length > 0 && (
-        <Section icon={<Sparkles className="h-4 w-4" />} title="بطاقات ذكية مستخرجة تلقائياً من النص">
+        <Section
+          icon={<Sparkles className="h-4 w-4" />}
+          title="بطاقات ذكية مستخرجة تلقائياً من النص"
+        >
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
               <p className="text-xs text-slate-500">
@@ -338,11 +404,13 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <span className="inline-block rounded-full bg-teal-100/80 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
-                        {draft.category}
+                        {safeTrim(draft.category)}
                       </span>
-                      <p className="font-semibold text-slate-900 text-sm">{draft.front}</p>
+                      <p className="font-semibold text-slate-900 text-sm">
+                        {safeTrim(draft.front)}
+                      </p>
                       <p className="text-xs text-slate-600 whitespace-pre-line leading-relaxed">
-                        {draft.back}
+                        {safeTrim(draft.back)}
                       </p>
                     </div>
                     <button
