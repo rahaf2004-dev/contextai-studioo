@@ -15,13 +15,21 @@ import {
   Eye,
   Shuffle,
   X,
+  Copy,
+  Tag,
 } from "lucide-react";
 import type { CardStatus, Flashcard } from "@/lib/api";
 
 const STATUS_META: Record<CardStatus, { label: string; classes: string }> = {
   new: { label: "جديدة", classes: "bg-sky-100 text-sky-800 border-sky-200" },
-  learning: { label: "قيد التعلم", classes: "bg-amber-100 text-amber-800 border-amber-200" },
-  mastered: { label: "متقنة", classes: "bg-emerald-100 text-emerald-800 border-emerald-200" },
+  learning: {
+    label: "قيد التعلم",
+    classes: "bg-amber-100 text-amber-800 border-amber-200",
+  },
+  mastered: {
+    label: "متقنة",
+    classes: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  },
 };
 
 const STATUS_ORDER: CardStatus[] = ["new", "learning", "mastered"];
@@ -62,6 +70,42 @@ function downloadFile(filename: string, content: string, mimeType: string) {
   URL.revokeObjectURL(url);
 }
 
+function CopyButton({ text, label = "نسخ" }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy() {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      disabled={!text}
+      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:opacity-40"
+    >
+      {copied ? (
+        <>
+          <Check className="h-3.5 w-3.5 text-emerald-600" />
+          <span className="text-emerald-700">تم النسخ</span>
+        </>
+      ) : (
+        <>
+          <Copy className="h-3.5 w-3.5" />
+          <span>{label}</span>
+        </>
+      )}
+    </button>
+  );
+}
+
 function StudyDeckModal({
   cards,
   onClose,
@@ -71,25 +115,31 @@ function StudyDeckModal({
   onClose: () => void;
   onUpdate: (id: string, changes: Partial<Flashcard>) => Promise<void>;
 }) {
-  const safeCards = Array.isArray(cards) ? cards : [];
-  const [deck, setDeck] = useState<Flashcard[]>(safeCards);
+  const [deck, setDeck] = useState<Flashcard[]>(() =>
+    Array.isArray(cards) ? cards : [],
+  );
   const [index, setIndex] = useState(0);
   const [showBack, setShowBack] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setDeck(Array.isArray(cards) ? cards : []);
-    setIndex(0);
-    setShowBack(false);
+    setDeck((prev) => {
+      const incoming = Array.isArray(cards) ? cards : [];
+      if (prev.length === 0) return incoming;
+      const incomingMap = new Map(incoming.map((c) => [c.id, c]));
+      const merged = prev
+        .filter((c) => incomingMap.has(c.id))
+        .map((c) => ({ ...c, ...incomingMap.get(c.id) }));
+      return merged.length > 0 ? merged : incoming;
+    });
   }, [cards]);
 
-  if (deck.length === 0) return null;
-
-  const safeIndex = index < deck.length ? index : 0;
+  const safeIndex = deck.length > 0 ? index % deck.length : 0;
   const current = deck[safeIndex];
   const currentFront = safeStr(current?.front);
   const currentBack = safeStr(current?.back);
   const currentContext = safeTrim(current?.context_text);
+  const currentStatus = safeStatus(current?.status);
 
   function handleShuffle() {
     const copy = [...deck];
@@ -103,12 +153,12 @@ function StudyDeckModal({
   }
 
   async function handleRate(status: CardStatus) {
-    if (!current?.id) return;
+    if (!current?.id || busy) return;
     setBusy(true);
     try {
       await onUpdate(current.id, { status });
       setDeck((prev) =>
-        prev.map((c) => (c.id === current.id ? { ...c, status } : c))
+        prev.map((c) => (c.id === current.id ? { ...c, status } : c)),
       );
       setShowBack(false);
       setIndex((prev) => (prev + 1 < deck.length ? prev + 1 : 0));
@@ -116,6 +166,38 @@ function StudyDeckModal({
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (busy || !current) return;
+      if (!showBack && (e.key === " " || e.key === "Enter")) {
+        e.preventDefault();
+        setShowBack(true);
+        return;
+      }
+      if (e.key === "1") {
+        e.preventDefault();
+        void handleRate("new");
+      } else if (e.key === "2") {
+        e.preventDefault();
+        void handleRate("learning");
+      } else if (e.key === "3") {
+        e.preventDefault();
+        void handleRate("mastered");
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  if (deck.length === 0 || !current) return null;
+
+  const progressPct = Math.round(((safeIndex + 1) / deck.length) * 100);
 
   return (
     <div
@@ -125,54 +207,74 @@ function StudyDeckModal({
       className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
     >
       <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl space-y-5">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2">
-            <GraduationCap className="h-5 w-5 text-teal-600" />
-            <h2 className="font-bold text-slate-900">جلسة مراجعة البطاقات</h2>
-            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-              {safeIndex + 1} / {deck.length}
-            </span>
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2">
+              <GraduationCap className="h-5 w-5 text-teal-600" />
+              <h2 className="font-bold text-slate-900">جلسة مراجعة البطاقات</h2>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                {safeIndex + 1} / {deck.length}
+              </span>
+              <span
+                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${STATUS_META[currentStatus].classes}`}
+              >
+                {STATUS_META[currentStatus].label}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleShuffle}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                <Shuffle className="h-3.5 w-3.5" />
+                خلط
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="إغلاق جلسة المراجعة"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleShuffle}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-            >
-              <Shuffle className="h-3.5 w-3.5" />
-              خلط
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="إغلاق جلسة المراجعة"
-              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
-            >
-              <X className="h-4 w-4" />
-            </button>
+
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              className="h-full bg-teal-600 transition-all duration-300"
+              style={{ width: `${progressPct}%` }}
+            />
           </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5 min-h-[180px] flex flex-col justify-between space-y-4">
           <div className="space-y-2" dir="auto">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-700">
-              الوجه
-            </span>
-            <p className="text-base font-semibold text-slate-900 leading-relaxed">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-700">
+                الوجه
+              </span>
+              <CopyButton text={currentFront} />
+            </div>
+            <p className="text-base font-semibold text-slate-900 leading-relaxed whitespace-pre-line">
               {currentFront}
             </p>
           </div>
 
           {showBack ? (
             <div className="border-t border-slate-200 pt-3 space-y-2" dir="auto">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                الظهر والشرح
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  الظهر والشرح
+                </span>
+                <CopyButton text={currentBack} />
+              </div>
               <p className="text-sm text-slate-800 whitespace-pre-line leading-relaxed">
                 {currentBack}
               </p>
               {currentContext && (
-                <p className="rounded-lg bg-white px-3 py-2 text-xs text-slate-500 border border-slate-200/70">
+                <p className="rounded-lg bg-white px-3 py-2 text-xs text-slate-500 border border-slate-200/70 whitespace-pre-line">
                   {currentContext}
                 </p>
               )}
@@ -184,17 +286,18 @@ function StudyDeckModal({
               className="self-start inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
             >
               <Eye className="h-3.5 w-3.5" />
-              إظهار الإجابة
+              إظهار الإجابة (Space)
             </button>
           )}
         </div>
 
         <div className="space-y-2">
-          <p className="text-xs font-medium text-slate-500">
-            قيّم إتقانك للانتقال للبطاقة التالية:
-          </p>
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span className="font-medium">قيّم إتقانك للانتقال للبطاقة التالية:</span>
+            <span className="hidden sm:inline">اختصارات: 1 / 2 / 3</span>
+          </div>
           <div className="grid grid-cols-3 gap-2">
-            {STATUS_ORDER.map((status) => (
+            {STATUS_ORDER.map((status, idx) => (
               <button
                 key={status}
                 type="button"
@@ -202,7 +305,7 @@ function StudyDeckModal({
                 onClick={() => handleRate(status)}
                 className={`rounded-xl border px-3 py-2 text-xs font-semibold transition hover:opacity-90 disabled:opacity-60 ${STATUS_META[status].classes}`}
               >
-                {STATUS_META[status].label}
+                {STATUS_META[status].label} ({idx + 1})
               </button>
             ))}
           </div>
@@ -229,7 +332,7 @@ function FlashcardRow({
   }, [card?.front, card?.back]);
 
   async function handleStatusChange(status: CardStatus) {
-    if (!card?.id) return;
+    if (!card?.id || busy) return;
     setBusy(true);
     try {
       await onUpdate(card.id, { status });
@@ -239,7 +342,7 @@ function FlashcardRow({
   }
 
   async function handleSaveEdit() {
-    if (!card?.id) return;
+    if (!card?.id || busy) return;
     const cleanFront = safeTrim(front);
     const cleanBack = safeTrim(back);
     if (cleanFront.length === 0 || cleanBack.length === 0) return;
@@ -253,7 +356,7 @@ function FlashcardRow({
   }
 
   async function handleDelete() {
-    if (!card?.id) return;
+    if (!card?.id || busy) return;
     setBusy(true);
     try {
       await onDelete(card.id);
@@ -348,11 +451,18 @@ function FlashcardRow({
             </div>
           ) : (
             <div className="space-y-2" dir="auto">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-400">الشرح والإجابة</span>
+                <div className="flex items-center gap-1">
+                  <CopyButton text={cardFront} label="نسخ الوجه" />
+                  <CopyButton text={cardBack} label="نسخ الظهر" />
+                </div>
+              </div>
               <p className="text-slate-900 whitespace-pre-line leading-relaxed">
                 {cardBack}
               </p>
               {cardContext && (
-                <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-500 italic leading-relaxed">
+                <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-500 italic leading-relaxed whitespace-pre-line">
                   {cardContext}
                 </p>
               )}
@@ -426,17 +536,26 @@ export default function FlashcardList({
   const [actionError, setActionError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | CardStatus>("all");
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [studying, setStudying] = useState(false);
 
   const counts = useMemo(
     () => ({
       all: safeCards.length,
       new: safeCards.filter((c) => safeStatus(c?.status) === "new").length,
-      learning: safeCards.filter((c) => safeStatus(c?.status) === "learning").length,
-      mastered: safeCards.filter((c) => safeStatus(c?.status) === "mastered").length,
+      learning: safeCards.filter((c) => safeStatus(c?.status) === "learning")
+        .length,
+      mastered: safeCards.filter((c) => safeStatus(c?.status) === "mastered")
+        .length,
     }),
-    [safeCards]
+    [safeCards],
   );
+
+  const availableTags = useMemo(() => {
+    const set = new Set<string>();
+    safeCards.forEach((c) => safeTags(c?.tags).forEach((t) => set.add(t)));
+    return Array.from(set);
+  }, [safeCards]);
 
   const filteredCards = useMemo(() => {
     const q = safeTrim(query).toLowerCase();
@@ -444,12 +563,15 @@ export default function FlashcardList({
       const cardStatus = safeStatus(card?.status);
       const matchesStatus = statusFilter === "all" || cardStatus === statusFilter;
       if (!matchesStatus) return false;
+
+      const tags = safeTags(card?.tags);
+      if (selectedTag && !tags.includes(selectedTag)) return false;
+
       if (!q) return true;
 
       const front = safeStr(card?.front).toLowerCase();
       const back = safeStr(card?.back).toLowerCase();
       const contextText = safeStr(card?.context_text).toLowerCase();
-      const tags = safeTags(card?.tags);
 
       return (
         front.includes(q) ||
@@ -458,7 +580,7 @@ export default function FlashcardList({
         tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [safeCards, query, statusFilter]);
+  }, [safeCards, query, statusFilter, selectedTag]);
 
   function handleExportMarkdown() {
     const md = filteredCards
@@ -479,7 +601,7 @@ export default function FlashcardList({
     downloadFile(
       "contextai-flashcards.json",
       JSON.stringify(filteredCards, null, 2),
-      "application/json;charset=utf-8"
+      "application/json;charset=utf-8",
     );
   }
 
@@ -600,6 +722,41 @@ export default function FlashcardList({
             </button>
           ))}
         </div>
+
+        {availableTags.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
+              <Tag className="h-3 w-3" />
+              الوسوم:
+            </span>
+            {availableTags.map((tag) => {
+              const active = selectedTag === tag;
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setSelectedTag(active ? null : tag)}
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                    active
+                      ? "border-teal-600 bg-teal-600 text-white"
+                      : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  {tag}
+                </button>
+              );
+            })}
+            {selectedTag && (
+              <button
+                type="button"
+                onClick={() => setSelectedTag(null)}
+                className="text-[11px] text-teal-700 hover:underline"
+              >
+                إلغاء الوسم
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {actionError && (
@@ -628,7 +785,7 @@ export default function FlashcardList({
                   await onUpdate(id, changes);
                 } catch (err) {
                   setActionError(
-                    err instanceof Error ? err.message : "تعذّر تحديث البطاقة."
+                    err instanceof Error ? err.message : "تعذّر تحديث البطاقة.",
                   );
                 }
               }}
@@ -638,7 +795,7 @@ export default function FlashcardList({
                   await onDelete(id);
                 } catch (err) {
                   setActionError(
-                    err instanceof Error ? err.message : "تعذّر حذف البطاقة."
+                    err instanceof Error ? err.message : "تعذّر حذف البطاقة.",
                   );
                 }
               }}
@@ -657,7 +814,7 @@ export default function FlashcardList({
               await onUpdate(id, changes);
             } catch (err) {
               setActionError(
-                err instanceof Error ? err.message : "تعذّر تحديث البطاقة."
+                err instanceof Error ? err.message : "تعذّر تحديث البطاقة.",
               );
             }
           }}

@@ -11,6 +11,9 @@ import {
   Zap,
   Sparkles,
   PlusCircle,
+  Copy,
+  RotateCcw,
+  ArrowUpRight,
 } from "lucide-react";
 import {
   buildDynamicDraftCards,
@@ -28,21 +31,68 @@ interface AnalysisResultProps {
 const safeTrim = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
 
+function CopyAction({
+  text,
+  label = "نسخ",
+}: {
+  text: string;
+  label?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy() {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      disabled={!text}
+      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
+    >
+      {copied ? (
+        <>
+          <Check className="h-3 w-3 text-emerald-600" />
+          <span className="text-emerald-700">تم النسخ</span>
+        </>
+      ) : (
+        <>
+          <Copy className="h-3 w-3" />
+          <span>{label}</span>
+        </>
+      )}
+    </button>
+  );
+}
+
 function Section({
   icon,
   title,
+  action,
   children,
 }: {
   icon: React.ReactNode;
   title: string;
+  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-800 mb-3">
-        <span className="text-teal-600">{icon}</span>
-        {title}
-      </h3>
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+          <span className="text-teal-600">{icon}</span>
+          {title}
+        </h3>
+        {action}
+      </div>
       {children}
     </section>
   );
@@ -68,6 +118,10 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
   const [savedDraftIds, setSavedDraftIds] = useState<string[]>([]);
   const [savingDraftId, setSavingDraftId] = useState<string | null>(null);
   const [savingAllDrafts, setSavingAllDrafts] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
 
   const dynamicDrafts = useMemo(() => {
     try {
@@ -90,7 +144,44 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
     setSaved(false);
     setError(null);
     setSavedDraftIds([]);
+    setBulkProgress(null);
   }, [record.id, record.analysis]);
+
+  function loadIntoMainCard(
+    nextFront: string,
+    nextBack: string,
+    extraTag?: string
+  ) {
+    setFront(nextFront);
+    setBack(nextBack);
+    if (extraTag) {
+      const current = safeTrim(tags);
+      const parts = current
+        ? current
+            .split(/[,،]/)
+            .map((t) => safeTrim(t))
+            .filter(Boolean)
+        : [];
+      if (!parts.includes(extraTag)) {
+        setTags([...parts, extraTag].join("، "));
+      }
+    }
+    setSaved(false);
+    document
+      .getElementById("main-card-editor")
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  function resetMainCardSuggestion() {
+    const baseAnalysis = record.analysis ?? ({} as AnalysisRecord["analysis"]);
+    const baseTags = Array.isArray(baseAnalysis.suggestedTags)
+      ? baseAnalysis.suggestedTags
+      : [];
+    setFront(safeTrim(baseAnalysis.suggestedFront));
+    setBack(safeTrim(baseAnalysis.suggestedBack));
+    setTags(baseTags.map((t) => safeTrim(t)).filter(Boolean).join("، "));
+    setSaved(false);
+  }
 
   async function handleSave() {
     setError(null);
@@ -155,7 +246,9 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
     if (pending.length === 0) return;
     setError(null);
     setSavingAllDrafts(true);
+    setBulkProgress({ done: 0, total: pending.length });
     try {
+      let count = 0;
       for (const draft of pending) {
         const card = await createFlashcard({
           analysis_id: record.id,
@@ -166,6 +259,8 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
             ? draft.tags.map((t) => safeTrim(t)).filter(Boolean)
             : [],
         });
+        count += 1;
+        setBulkProgress({ done: count, total: pending.length });
         setSavedDraftIds((prev) =>
           prev.includes(draft.id) ? prev : [...prev, draft.id]
         );
@@ -175,8 +270,14 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
       setError(err instanceof Error ? err.message : "تعذّر حفظ جميع البطاقات.");
     } finally {
       setSavingAllDrafts(false);
+      setBulkProgress(null);
     }
   }
+
+  const originalText = safeTrim(record.input_text);
+  const summaryText = safeTrim(analysis.summary);
+  const grammarText = safeTrim(analysis.grammar);
+  const culturalText = safeTrim(analysis.culturalNotes);
 
   return (
     <div className="space-y-5" dir="auto">
@@ -204,15 +305,23 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
         </div>
       )}
 
-      <Section icon={<BookOpen className="h-4 w-4" />} title="النص الأصلي">
-        <p className="text-slate-700 leading-relaxed bg-slate-50 rounded-lg px-4 py-3">
-          {safeTrim(record.input_text)}
+      <Section
+        icon={<BookOpen className="h-4 w-4" />}
+        title="النص الأصلي"
+        action={<CopyAction text={originalText} />}
+      >
+        <p className="text-slate-700 leading-relaxed whitespace-pre-line bg-slate-50 rounded-lg px-4 py-3">
+          {originalText}
         </p>
       </Section>
 
-      <Section icon={<Lightbulb className="h-4 w-4" />} title="المعنى في السياق">
-        <p className="text-slate-700 leading-relaxed">
-          {safeTrim(analysis.summary) || "لا يوجد ملخص."}
+      <Section
+        icon={<Lightbulb className="h-4 w-4" />}
+        title="المعنى في السياق"
+        action={summaryText ? <CopyAction text={summaryText} /> : undefined}
+      >
+        <p className="text-slate-700 leading-relaxed whitespace-pre-line">
+          {summaryText || "لا يوجد ملخص."}
         </p>
       </Section>
 
@@ -223,17 +332,50 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
               const wordText = safeTrim(word?.text);
               const wordTranslation = safeTrim(word?.translation);
               const wordNote = safeTrim(word?.note);
+              const combinedBack = [
+                wordTranslation,
+                wordNote ? `ملاحظة: ${wordNote}` : "",
+              ]
+                .filter(Boolean)
+                .join("\n");
 
               return (
-                <li key={i} className="rounded-lg bg-slate-50 px-4 py-3">
-                  <p className="font-semibold text-slate-900">
-                    {wordText}
-                    {wordTranslation && (
-                      <span className="text-teal-700"> — {wordTranslation}</span>
-                    )}
-                  </p>
+                <li key={i} className="rounded-lg bg-slate-50 px-4 py-3 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold text-slate-900">
+                      {wordText}
+                      {wordTranslation && (
+                        <span className="text-teal-700"> — {wordTranslation}</span>
+                      )}
+                    </p>
+                    <div className="flex items-center gap-1">
+                      <CopyAction
+                        text={
+                          wordTranslation
+                            ? `${wordText} — ${wordTranslation}`
+                            : wordText
+                        }
+                      />
+                      {wordText && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            loadIntoMainCard(
+                              wordText,
+                              combinedBack || wordText,
+                              "مفردات"
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-teal-700 transition hover:bg-teal-50"
+                        >
+                          <ArrowUpRight className="h-3 w-3" />
+                          <span>استخدام كبطاقة</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
                   {wordNote && (
-                    <p className="mt-1 text-sm text-slate-600 leading-relaxed">
+                    <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
                       {wordNote}
                     </p>
                   )}
@@ -244,18 +386,62 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
         </Section>
       )}
 
-      {safeTrim(analysis.grammar) && (
-        <Section icon={<GraduationCap className="h-4 w-4" />} title="البنية اللغوية">
-          <p className="text-slate-700 leading-relaxed">
-            {safeTrim(analysis.grammar)}
+      {grammarText && (
+        <Section
+          icon={<GraduationCap className="h-4 w-4" />}
+          title="البنية اللغوية"
+          action={
+            <div className="flex items-center gap-1">
+              <CopyAction text={grammarText} />
+              <button
+                type="button"
+                onClick={() =>
+                  loadIntoMainCard(
+                    "قاعدة / بنية لغوية من النص",
+                    grammarText,
+                    "قواعد"
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-teal-700 transition hover:bg-teal-50"
+              >
+                <ArrowUpRight className="h-3 w-3" />
+                <span>استخدام كبطاقة</span>
+              </button>
+            </div>
+          }
+        >
+          <p className="text-slate-700 leading-relaxed whitespace-pre-line">
+            {grammarText}
           </p>
         </Section>
       )}
 
-      {safeTrim(analysis.culturalNotes) && (
-        <Section icon={<Quote className="h-4 w-4" />} title="ملاحظات ثقافية">
-          <p className="text-slate-700 leading-relaxed">
-            {safeTrim(analysis.culturalNotes)}
+      {culturalText && (
+        <Section
+          icon={<Quote className="h-4 w-4" />}
+          title="ملاحظات ثقافية"
+          action={
+            <div className="flex items-center gap-1">
+              <CopyAction text={culturalText} />
+              <button
+                type="button"
+                onClick={() =>
+                  loadIntoMainCard(
+                    "ملاحظة ثقافية من النص",
+                    culturalText,
+                    "ثقافة"
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-teal-700 transition hover:bg-teal-50"
+              >
+                <ArrowUpRight className="h-3 w-3" />
+                <span>استخدام كبطاقة</span>
+              </button>
+            </div>
+          }
+        >
+          <p className="text-slate-700 leading-relaxed whitespace-pre-line">
+            {culturalText}
           </p>
         </Section>
       )}
@@ -268,10 +454,33 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
               const exExplanation = safeTrim(ex?.explanation);
 
               return (
-                <li key={i} className="rounded-lg bg-slate-50 px-4 py-3">
-                  <p className="font-medium text-slate-900">{exOriginal}</p>
+                <li key={i} className="rounded-lg bg-slate-50 px-4 py-3 space-y-1.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <p className="font-medium text-slate-900 flex-1 whitespace-pre-line">
+                      {exOriginal}
+                    </p>
+                    <div className="flex items-center gap-1">
+                      <CopyAction text={exOriginal} />
+                      {exOriginal && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            loadIntoMainCard(
+                              exOriginal,
+                              exExplanation || exOriginal,
+                              "أمثلة"
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-teal-700 transition hover:bg-teal-50"
+                        >
+                          <ArrowUpRight className="h-3 w-3" />
+                          <span>استخدام كبطاقة</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
                   {exExplanation && (
-                    <p className="mt-1 text-sm text-slate-600 leading-relaxed">
+                    <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
                       {exExplanation}
                     </p>
                   )}
@@ -282,90 +491,102 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
         </Section>
       )}
 
-      <Section
-        icon={<Save className="h-4 w-4" />}
-        title="بطاقة المراجعة الرئيسية (قابلة للتعديل)"
-      >
-        <div className="space-y-4">
-          <div>
-            <label
-              htmlFor="card-front"
-              className="block text-xs font-medium text-slate-600 mb-1.5"
+      <div id="main-card-editor">
+        <Section
+          icon={<Save className="h-4 w-4" />}
+          title="بطاقة المراجعة الرئيسية (قابلة للتعديل)"
+          action={
+            <button
+              type="button"
+              onClick={resetMainCardSuggestion}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"
             >
-              وجه البطاقة
-            </label>
-            <textarea
-              id="card-front"
-              value={front}
-              onChange={(e) => {
-                setFront(e.target.value);
-                setSaved(false);
-              }}
-              rows={2}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition resize-y"
-              dir="auto"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="card-back"
-              className="block text-xs font-medium text-slate-600 mb-1.5"
-            >
-              ظهر البطاقة
-            </label>
-            <textarea
-              id="card-back"
-              value={back}
-              onChange={(e) => {
-                setBack(e.target.value);
-                setSaved(false);
-              }}
-              rows={3}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition resize-y"
-              dir="auto"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="card-tags"
-              className="block text-xs font-medium text-slate-600 mb-1.5"
-            >
-              الوسوم (افصل بفاصلة)
-            </label>
-            <input
-              id="card-tags"
-              value={tags}
-              onChange={(e) => {
-                setTags(e.target.value);
-                setSaved(false);
-              }}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition"
-              dir="auto"
-            />
-          </div>
+              <RotateCcw className="h-3 w-3" />
+              <span>استعادة المقترح</span>
+            </button>
+          }
+        >
+          <div className="space-y-4">
+            <div>
+              <label
+                htmlFor="card-front"
+                className="block text-xs font-medium text-slate-600 mb-1.5"
+              >
+                وجه البطاقة
+              </label>
+              <textarea
+                id="card-front"
+                value={front}
+                onChange={(e) => {
+                  setFront(e.target.value);
+                  setSaved(false);
+                }}
+                rows={2}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition resize-y"
+                dir="auto"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="card-back"
+                className="block text-xs font-medium text-slate-600 mb-1.5"
+              >
+                ظهر البطاقة
+              </label>
+              <textarea
+                id="card-back"
+                value={back}
+                onChange={(e) => {
+                  setBack(e.target.value);
+                  setSaved(false);
+                }}
+                rows={3}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition resize-y"
+                dir="auto"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="card-tags"
+                className="block text-xs font-medium text-slate-600 mb-1.5"
+              >
+                الوسوم (افصل بفاصلة)
+              </label>
+              <input
+                id="card-tags"
+                value={tags}
+                onChange={(e) => {
+                  setTags(e.target.value);
+                  setSaved(false);
+                }}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition"
+                dir="auto"
+              />
+            </div>
 
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving || saved}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {saved ? (
-              <>
-                <Check className="h-4 w-4" />
-                تم الحفظ في مكتبتك
-              </>
-            ) : saving ? (
-              "جارٍ الحفظ…"
-            ) : (
-              <>
-                <Save className="h-4 w-4" />
-                احفظ البطاقة
-              </>
-            )}
-          </button>
-        </div>
-      </Section>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving || saved}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {saved ? (
+                <>
+                  <Check className="h-4 w-4" />
+                  تم الحفظ في مكتبتك
+                </>
+              ) : saving ? (
+                "جارٍ الحفظ…"
+              ) : (
+                <>
+                  <Save className="h-4 w-4" />
+                  احفظ البطاقة
+                </>
+              )}
+            </button>
+          </div>
+        </Section>
+      </div>
 
       {dynamicDrafts.length > 0 && (
         <Section
@@ -387,7 +608,9 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
                 {savedDraftIds.length === dynamicDrafts.length
                   ? "تم حفظ جميع البطاقات"
                   : savingAllDrafts
-                    ? "جارٍ حفظ البطاقات…"
+                    ? bulkProgress
+                      ? `جارٍ حفظ (${bulkProgress.done} / ${bulkProgress.total})…`
+                      : "جارٍ حفظ البطاقات…"
                     : "حفظ الكل في بطاقاتي"}
               </button>
             </div>

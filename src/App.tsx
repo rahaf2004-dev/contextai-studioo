@@ -1,18 +1,35 @@
 import { useCallback, useEffect, useState } from "react";
-import { BrainCircuit, Layers, Sparkles, Loader2 } from "lucide-react";
+import {
+  BrainCircuit,
+  Layers,
+  Sparkles,
+  Loader2,
+  History,
+  Trash2,
+} from "lucide-react";
 import AnalyzeForm from "@/components/AnalyzeForm";
 import AnalysisResult from "@/components/AnalysisResult";
 import FlashcardList from "@/components/FlashcardList";
 import {
-  listFlashcards, updateFlashcard, deleteFlashcard,
-  ApiError, type AnalysisRecord, type Flashcard,
+  listFlashcards,
+  updateFlashcard,
+  deleteFlashcard,
+  ApiError,
+  type AnalysisRecord,
+  type Flashcard,
 } from "@/lib/api";
 
 type Tab = "analyze" | "cards";
 
+const MAX_HISTORY = 8;
+
+const safeTextPreview = (value: unknown): string =>
+  typeof value === "string" ? value.trim() : "";
+
 export default function App() {
   const [tab, setTab] = useState<Tab>("analyze");
   const [record, setRecord] = useState<AnalysisRecord | null>(null);
+  const [history, setHistory] = useState<AnalysisRecord[]>([]);
   const [cards, setCards] = useState<Flashcard[]>([]);
   const [cardsLoading, setCardsLoading] = useState(true);
   const [cardsError, setCardsError] = useState<string | null>(null);
@@ -24,7 +41,9 @@ export default function App() {
       const data = await listFlashcards();
       setCards(data);
     } catch (err) {
-      setCardsError(err instanceof ApiError ? err.message : "تعذّر تحميل البطاقات.");
+      setCardsError(
+        err instanceof ApiError ? err.message : "تعذّر تحميل البطاقات.",
+      );
     } finally {
       setCardsLoading(false);
     }
@@ -36,10 +55,19 @@ export default function App() {
 
   function handleAnalyzed(newRecord: AnalysisRecord) {
     setRecord(newRecord);
+    setHistory((prev) => {
+      const withoutDup = prev.filter((item) => item.id !== newRecord.id);
+      return [newRecord, ...withoutDup].slice(0, MAX_HISTORY);
+    });
   }
 
   function handleCardSaved(newCard: Flashcard) {
-    setCards((prev) => [newCard, ...prev]);
+    setCards((prev) => {
+      if (newCard?.id && prev.some((c) => c.id === newCard.id)) {
+        return prev.map((c) => (c.id === newCard.id ? newCard : c));
+      }
+      return [newCard, ...prev];
+    });
   }
 
   async function handleUpdate(id: string, changes: Partial<Flashcard>) {
@@ -53,22 +81,36 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100" dir="rtl">
+    <div
+      className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100"
+      dir="rtl"
+    >
       <header className="border-b border-slate-200 bg-white/80 backdrop-blur sticky top-0 z-10">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-4">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white">
             <BrainCircuit className="h-5 w-5" />
           </span>
           <div className="flex-1">
-            <h1 className="text-lg font-bold text-slate-900 leading-tight">ContextAI Studio</h1>
-            <p className="text-xs text-slate-500">افهم النصوص في سياقها واحفظ بطاقات مراجعة ذكية</p>
+            <h1 className="text-lg font-bold text-slate-900 leading-tight">
+              ContextAI Studio
+            </h1>
+            <p className="text-xs text-slate-500">
+              افهم النصوص في سياقها واحفظ بطاقات مراجعة ذكية
+            </p>
           </div>
         </div>
-        <nav className="mx-auto flex max-w-3xl gap-1 px-4" aria-label="التنقل الرئيسي">
+        <nav
+          className="mx-auto flex max-w-3xl gap-1 px-4"
+          aria-label="التنقل الرئيسي"
+        >
           {(
             [
               { id: "analyze" as Tab, label: "تحليل نص", icon: Sparkles },
-              { id: "cards" as Tab, label: `بطاقاتي${cards.length > 0 ? ` (${cards.length})` : ""}`, icon: Layers },
+              {
+                id: "cards" as Tab,
+                label: `بطاقاتي${cards.length > 0 ? ` (${cards.length})` : ""}`,
+                icon: Layers,
+              },
             ]
           ).map(({ id, label, icon: Icon }) => (
             <button
@@ -96,6 +138,55 @@ export default function App() {
               <AnalyzeForm onAnalyzed={handleAnalyzed} />
             </div>
 
+            {history.length > 1 && (
+              <section
+                aria-label="سجل التحليلات الأخيرة"
+                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                    <History className="h-4 w-4 text-teal-600" />
+                    تحليلات الجلسة الأخيرة ({history.length})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setHistory(record ? [record] : [])}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-red-600"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    مسح السجل
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {history.map((item, idx) => {
+                    const isSelected = record?.id === item.id;
+                    const preview = safeTextPreview(item.input_text);
+                    const shortLabel =
+                      preview.length > 42
+                        ? `${preview.slice(0, 42)}…`
+                        : preview || `تحليل #${idx + 1}`;
+
+                    return (
+                      <button
+                        key={item.id || idx}
+                        type="button"
+                        onClick={() => setRecord(item)}
+                        dir="auto"
+                        className={`max-w-full truncate rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                          isSelected
+                            ? "border-teal-600 bg-teal-50 text-teal-800"
+                            : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                        }`}
+                      >
+                        {shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             {record && (
               <section aria-label="نتيجة التحليل">
                 <AnalysisResult record={record} onSaved={handleCardSaved} />
@@ -118,7 +209,7 @@ export default function App() {
       </main>
 
       <footer className="mx-auto max-w-3xl px-4 pb-8 pt-2 text-center text-xs text-slate-400">
-        ContextAI Studio — نسخة أولية (MVP)
+        ContextAI Studio — منصة ذكية لفهم النصوص ومراجعة البطاقات
       </footer>
 
       {cardsLoading && tab === "cards" && (
