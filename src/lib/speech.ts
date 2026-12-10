@@ -1,3 +1,60 @@
+const GERMAN_COMMON_WORDS = new Set([
+  "der",
+  "die",
+  "das",
+  "den",
+  "dem",
+  "des",
+  "ein",
+  "eine",
+  "einen",
+  "einem",
+  "einer",
+  "und",
+  "ist",
+  "sind",
+  "ich",
+  "du",
+  "er",
+  "sie",
+  "es",
+  "wir",
+  "ihr",
+  "mit",
+  "für",
+  "auf",
+  "aus",
+  "bei",
+  "nach",
+  "von",
+  "zu",
+  "nicht",
+  "auch",
+  "aber",
+  "oder",
+  "haben",
+  "hat",
+  "sein",
+  "bin",
+  "bist",
+  "werden",
+  "kann",
+  "muss",
+  "möchte",
+  "gerne",
+  "gut",
+  "hallo",
+  "danke",
+  "bitte",
+  "mutter",
+  "vater",
+  "bruder",
+  "schwester",
+  "helfe",
+  "lerne",
+  "spreche",
+]);
+
 export function detectSpeechLang(text: string): string {
   const sample = typeof text === "string" ? text.trim() : "";
   if (!sample) return "en-US";
@@ -22,6 +79,17 @@ export function detectSpeechLang(text: string): string {
     return "es-ES";
   }
 
+  const tokens = sample
+    .toLowerCase()
+    .replace(/[.,!?;:()"'«»„“”]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const germanHits = tokens.filter((word) => GERMAN_COMMON_WORDS.has(word)).length;
+  if (germanHits >= 2 || (tokens.length <= 3 && germanHits >= 1)) {
+    return "de-DE";
+  }
+
   return "en-US";
 }
 
@@ -40,6 +108,19 @@ export function stopSpeaking(): void {
   } catch {
     // تجاهل أي خطأ بسيط من المتصفح
   }
+}
+
+function pickVoiceForLang(lang: string): SpeechSynthesisVoice | null {
+  if (!isSpeechSupported()) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!Array.isArray(voices) || voices.length === 0) return null;
+
+  const exact = voices.find((v) => v.lang.toLowerCase() === lang.toLowerCase());
+  if (exact) return exact;
+
+  const prefix = lang.split("-")[0].toLowerCase();
+  const byPrefix = voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
+  return byPrefix ?? null;
 }
 
 export function speakText(
@@ -62,15 +143,9 @@ export function speakText(
     utterance.lang = chosenLang;
     utterance.rate = options?.rate ?? 0.95;
 
-    const voices = window.speechSynthesis.getVoices();
-    if (Array.isArray(voices) && voices.length > 0) {
-      const prefix = chosenLang.split("-")[0].toLowerCase();
-      const matchedVoice =
-        voices.find((v) => v.lang.toLowerCase() === chosenLang.toLowerCase()) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
-      if (matchedVoice) {
-        utterance.voice = matchedVoice;
-      }
+    const matchedVoice = pickVoiceForLang(chosenLang);
+    if (matchedVoice) {
+      utterance.voice = matchedVoice;
     }
 
     utterance.onstart = () => options?.onStart?.();
