@@ -5,6 +5,9 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
+const safeTrim = (value: unknown): string =>
+  typeof value === "string" ? value.trim() : "";
+
 export type CardStatus = "new" | "learning" | "mastered";
 
 export interface StructuredAnalysis {
@@ -165,57 +168,80 @@ export async function analyzeViaApi(
 }
 
 export function buildDynamicDraftCards(record: AnalysisRecord): DraftFlashcard[] {
-  const { analysis, target_language } = record;
+  const analysis = record?.analysis ?? ({} as Partial<StructuredAnalysis>);
+  const targetLang = safeTrim(record?.target_language);
+  const rawSuggestedTags = Array.isArray(analysis.suggestedTags)
+    ? analysis.suggestedTags
+    : [];
+
   const baseTags = Array.from(
-    new Set([...(analysis.suggestedTags || []), target_language].map((t) => t.trim()).filter(Boolean)),
+    new Set(
+      [...rawSuggestedTags, targetLang]
+        .map((t) => safeTrim(t))
+        .filter(Boolean),
+    ),
   );
   const drafts: DraftFlashcard[] = [];
 
-  if (analysis.suggestedFront?.trim() && analysis.suggestedBack?.trim()) {
+  const suggestedFront = safeTrim(analysis.suggestedFront);
+  const suggestedBack = safeTrim(analysis.suggestedBack);
+
+  if (suggestedFront && suggestedBack) {
     drafts.push({
       id: "main-suggested",
       category: "رئيسية",
-      front: analysis.suggestedFront.trim(),
-      back: analysis.suggestedBack.trim(),
+      front: suggestedFront,
+      back: suggestedBack,
       tags: baseTags,
     });
   }
 
-  (analysis.keyWords || []).slice(0, 4).forEach((item, index) => {
-    if (!item.text?.trim()) return;
+  const keyWords = Array.isArray(analysis.keyWords) ? analysis.keyWords : [];
+  keyWords.slice(0, 4).forEach((item, index) => {
+    const wordText = safeTrim(item?.text);
+    if (!wordText) return;
+
+    const wordTranslation = safeTrim(item?.translation);
+    const wordNote = safeTrim(item?.note);
+
     const backParts = [
-      item.translation?.trim() ? `المعنى: ${item.translation.trim()}` : "",
-      item.note?.trim() ? `ملاحظة: ${item.note.trim()}` : "",
+      wordTranslation ? `المعنى: ${wordTranslation}` : "",
+      wordNote ? `ملاحظة: ${wordNote}` : "",
     ].filter(Boolean);
 
     if (backParts.length > 0) {
       drafts.push({
         id: `keyword-${index}`,
         category: "مفردة",
-        front: item.text.trim(),
+        front: wordText,
         back: backParts.join("\n"),
         tags: Array.from(new Set([...baseTags, "مفردات"])),
       });
     }
   });
 
-  if (analysis.grammar?.trim()) {
+  const grammar = safeTrim(analysis.grammar);
+  if (grammar) {
     drafts.push({
       id: "grammar-rule",
       category: "قاعدة",
-      front: `البنية اللغوية في النص (${target_language})`,
-      back: analysis.grammar.trim(),
+      front: targetLang ? `البنية اللغوية في النص (${targetLang})` : "البنية اللغوية في النص",
+      back: grammar,
       tags: Array.from(new Set([...baseTags, "قواعد"])),
     });
   }
 
-  (analysis.examples || []).slice(0, 2).forEach((ex, index) => {
-    if (!ex.original?.trim() || !ex.explanation?.trim()) return;
+  const examples = Array.isArray(analysis.examples) ? analysis.examples : [];
+  examples.slice(0, 2).forEach((ex, index) => {
+    const original = safeTrim(ex?.original);
+    const explanation = safeTrim(ex?.explanation);
+    if (!original || !explanation) return;
+
     drafts.push({
       id: `example-${index}`,
       category: "مثال",
-      front: ex.original.trim(),
-      back: ex.explanation.trim(),
+      front: original,
+      back: explanation,
       tags: Array.from(new Set([...baseTags, "أمثلة"])),
     });
   });
