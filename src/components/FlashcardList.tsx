@@ -651,7 +651,10 @@ export default function FlashcardList({
   onDelete,
   onNewCard,
 }: FlashcardListProps) {
-  const safeCards = Array.isArray(cards) ? cards : [];
+  const safeCards = useMemo(
+    () => (Array.isArray(cards) ? cards : []),
+    [cards]
+  );
   const [actionError, setActionError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | CardStatus>("all");
