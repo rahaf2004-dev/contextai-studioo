@@ -688,7 +688,7 @@ export default function AnalysisResult({ record, onSaved }: AnalysisResultProps)
       {dynamicDrafts.length > 0 && (
         <Section
           icon={<Sparkles className="h-4 w-4" />}
-          title="بطاقاتjjjjj ذكية مستخرجة تلقائياً من النص"
+          title="بطاقات ذكية مستخرجة تلقائياً من النص"
         >
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
