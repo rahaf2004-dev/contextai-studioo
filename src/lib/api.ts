@@ -42,6 +42,9 @@ export interface Flashcard {
   context_text?: string | null;
   tags: string[];
   status?: CardStatus;
+  interval_days?: number | null;
+  ease_factor?: number | null;
+  next_review_at?: string | null;
   created_at: string;
   updated_at?: string;
 }
@@ -54,7 +57,27 @@ export interface DraftFlashcard {
   tags: string[];
 }
 
+export interface SrsScheduleResult {
+  status: CardStatus;
+  interval_days: number;
+  ease_factor: number;
+  next_review_at: string;
+}
+
+export interface FlashcardInput {
+  source_analysis_id?: string | null;
+  analysis_id?: string | null;
+  front: string;
+  back: string;
+  context_text?: string | null;
+  tags: string[];
+  status?: CardStatus;
+}
+
 export class ApiError extends Error {}
+
+const SRS_COLUMN_ERROR_PATTERN =
+  /interval_days|ease_factor|next_review_at|column .* does not exist|schema cache/i;
 
 const TRANSIENT_PATTERNS = [
   /high demand/i,
@@ -91,6 +114,63 @@ async function handleDb<T>(
     throw new ApiError(fallbackMessage);
   }
   return data;
+}
+
+export function isCardDueForReview(
+  card: Pick<Flashcard, "status" | "next_review_at">,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!card.status || card.status === "new") return true;
+  if (!card.next_review_at) return true;
+  const dueMs = Date.parse(card.next_review_at);
+  if (Number.isNaN(dueMs)) return true;
+  return dueMs <= nowMs;
+}
+
+export function calculateNextReview(
+  card: Pick<Flashcard, "status" | "interval_days" | "ease_factor">,
+  ratingStatus: CardStatus,
+  nowMs: number = Date.now(),
+): SrsScheduleResult {
+  const currentInterval =
+    typeof card.interval_days === "number" && card.interval_days >= 0
+      ? card.interval_days
+      : 0;
+  const currentEase =
+    typeof card.ease_factor === "number" && card.ease_factor >= 1.3
+      ? card.ease_factor
+      : 2.5;
+
+  let nextInterval = 0;
+  let nextEase = currentEase;
+
+  if (ratingStatus === "new") {
+    nextInterval = 0;
+    nextEase = Math.max(1.3, Number((currentEase - 0.2).toFixed(2)));
+  } else if (ratingStatus === "learning") {
+    nextInterval = 1;
+    nextEase = Math.max(1.3, Number((currentEase - 0.05).toFixed(2)));
+  } else {
+    if (currentInterval === 0) {
+      nextInterval = 1;
+    } else if (currentInterval === 1) {
+      nextInterval = 3;
+    } else {
+      nextInterval = Math.max(4, Math.round(currentInterval * currentEase));
+    }
+    nextEase = Math.min(3.0, Number((currentEase + 0.1).toFixed(2)));
+  }
+
+  const nextReviewAt = new Date(
+    nowMs + nextInterval * 24 * 60 * 60 * 1000,
+  ).toISOString();
+
+  return {
+    status: ratingStatus,
+    interval_days: nextInterval,
+    ease_factor: nextEase,
+    next_review_at: nextReviewAt,
+  };
 }
 
 export async function analyzeViaApi(
@@ -261,39 +341,95 @@ export async function listFlashcards(): Promise<Flashcard[]> {
   );
 }
 
-export interface FlashcardInput {
-  source_analysis_id?: string | null;
-  analysis_id?: string | null;
-  front: string;
-  back: string;
-  context_text?: string | null;
-  tags: string[];
-}
-
 export async function createFlashcard(input: FlashcardInput): Promise<Flashcard> {
-  const payload = {
+  const nowIso = new Date().toISOString();
+  const basePayload = {
     front: safeTrim(input.front),
     back: safeTrim(input.back),
     tags: Array.isArray(input.tags)
       ? input.tags.map((t) => safeTrim(t)).filter(Boolean)
       : [],
     source_analysis_id: input.source_analysis_id ?? input.analysis_id ?? null,
+    status: input.status ?? "new",
   };
 
-  return handleDb(
-    supabase.from("flashcards").insert(payload).select().single(),
-    "تعذّر حفظ البطاقة.",
-  );
+  const fullPayload = {
+    ...basePayload,
+    interval_days: 0,
+    ease_factor: 2.5,
+    next_review_at: nowIso,
+  };
+
+  const first = await supabase
+    .from("flashcards")
+    .insert(fullPayload)
+    .select()
+    .single();
+
+  if (!first.error && first.data) {
+    return first.data as Flashcard;
+  }
+
+  if (first.error && SRS_COLUMN_ERROR_PATTERN.test(first.error.message || "")) {
+    const retry = await supabase
+      .from("flashcards")
+      .insert(basePayload)
+      .select()
+      .single();
+
+    if (retry.error || !retry.data) {
+      throw new ApiError(retry.error?.message || "تعذّر حفظ البطاقة.");
+    }
+    return retry.data as Flashcard;
+  }
+
+  throw new ApiError(first.error?.message || "تعذّر حفظ البطاقة.");
 }
 
 export async function updateFlashcard(
   id: string,
-  changes: Partial<Pick<Flashcard, "front" | "back" | "status" | "tags">>,
+  changes: Partial<
+    Pick<
+      Flashcard,
+      "front" | "back" | "status" | "tags" | "interval_days" | "ease_factor" | "next_review_at"
+    >
+  >,
 ): Promise<Flashcard> {
-  return handleDb(
-    supabase.from("flashcards").update(changes).eq("id", id).select().single(),
-    "تعذّر تحديث البطاقة.",
-  );
+  const first = await supabase
+    .from("flashcards")
+    .update(changes)
+    .eq("id", id)
+    .select()
+    .single();
+
+  if (!first.error && first.data) {
+    return first.data as Flashcard;
+  }
+
+  if (first.error && SRS_COLUMN_ERROR_PATTERN.test(first.error.message || "")) {
+    const fallbackChanges: Partial<
+      Pick<Flashcard, "front" | "back" | "status" | "tags">
+    > = {
+      ...(changes.front !== undefined ? { front: changes.front } : {}),
+      ...(changes.back !== undefined ? { back: changes.back } : {}),
+      ...(changes.status !== undefined ? { status: changes.status } : {}),
+      ...(changes.tags !== undefined ? { tags: changes.tags } : {}),
+    };
+
+    const retry = await supabase
+      .from("flashcards")
+      .update(fallbackChanges)
+      .eq("id", id)
+      .select()
+      .single();
+
+    if (retry.error || !retry.data) {
+      throw new ApiError(retry.error?.message || "تعذّر تحديث البطاقة.");
+    }
+    return retry.data as Flashcard;
+  }
+
+  throw new ApiError(first.error?.message || "تعذّر تحديث البطاقة.");
 }
 
 export async function deleteFlashcard(id: string): Promise<void> {
