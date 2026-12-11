@@ -35,6 +35,7 @@ export interface AnalysisRecord {
 
 export interface Flashcard {
   id: string;
+  user_id?: string | null;
   source_analysis_id?: string | null;
   analysis_id?: string | null;
   front: string;
@@ -199,7 +200,9 @@ export async function analyzeViaApi(
         await wait(700 * attempt);
         continue;
       }
-      throw new ApiError("تعذّر الاتصال بالخادم. تحقق من اتصالك بالإنترنت وحاول مجدداً.");
+      throw new ApiError(
+        "تعذّر الاتصال بالخادم. تحقق من اتصالك بالإنترنت وحاول مجدداً.",
+      );
     }
 
     let body: unknown;
@@ -215,7 +218,10 @@ export async function analyzeViaApi(
 
     if (!response.ok) {
       const rawMessage =
-        typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
+        typeof body === "object" &&
+        body !== null &&
+        "error" in body &&
+        typeof body.error === "string"
           ? body.error
           : `فشل الطلب (رمز ${response.status}).`;
 
@@ -257,9 +263,7 @@ export function buildDynamicDraftCards(record: AnalysisRecord): DraftFlashcard[]
 
   const baseTags = Array.from(
     new Set(
-      [...rawSuggestedTags, targetLang]
-        .map((t) => safeTrim(t))
-        .filter(Boolean),
+      [...rawSuggestedTags, targetLang].map((t) => safeTrim(t)).filter(Boolean),
     ),
   );
   const drafts: DraftFlashcard[] = [];
@@ -306,7 +310,9 @@ export function buildDynamicDraftCards(record: AnalysisRecord): DraftFlashcard[]
     drafts.push({
       id: "grammar-rule",
       category: "قاعدة",
-      front: targetLang ? `البنية اللغوية في النص (${targetLang})` : "البنية اللغوية في النص",
+      front: targetLang
+        ? `البنية اللغوية في النص (${targetLang})`
+        : "البنية اللغوية في النص",
       back: grammar,
       tags: Array.from(new Set([...baseTags, "قواعد"])),
     });
@@ -342,8 +348,17 @@ export async function listFlashcards(): Promise<Flashcard[]> {
 }
 
 export async function createFlashcard(input: FlashcardInput): Promise<Flashcard> {
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    throw new ApiError("يجب تسجيل الدخول أولاً لحفظ البطاقات.");
+  }
+
   const nowIso = new Date().toISOString();
   const basePayload = {
+    user_id: user.id,
     front: safeTrim(input.front),
     back: safeTrim(input.back),
     tags: Array.isArray(input.tags)
@@ -391,7 +406,13 @@ export async function updateFlashcard(
   changes: Partial<
     Pick<
       Flashcard,
-      "front" | "back" | "status" | "tags" | "interval_days" | "ease_factor" | "next_review_at"
+      | "front"
+      | "back"
+      | "status"
+      | "tags"
+      | "interval_days"
+      | "ease_factor"
+      | "next_review_at"
     >
   >,
 ): Promise<Flashcard> {

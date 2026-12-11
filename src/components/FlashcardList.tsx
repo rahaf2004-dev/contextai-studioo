@@ -50,9 +50,7 @@ const safeTrim = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
 
 const safeTags = (tags: unknown): string[] =>
-  Array.isArray(tags)
-    ? tags.map((t) => safeTrim(t)).filter(Boolean)
-    : [];
+  Array.isArray(tags) ? tags.map((t) => safeTrim(t)).filter(Boolean) : [];
 
 const safeStatus = (status: unknown): CardStatus =>
   status === "new" || status === "learning" || status === "mastered"
@@ -65,7 +63,10 @@ function formatIntervalHint(days: number): string {
   return `بعد ${days} أيام`;
 }
 
-function formatDueBadge(card: Flashcard, nowMs: number = Date.now()): {
+function formatDueBadge(
+  card: Flashcard,
+  nowMs: number = Date.now(),
+): {
   label: string;
   isDue: boolean;
 } {
@@ -434,7 +435,9 @@ function StudyDeckModal({
 
         <div className="space-y-2">
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span className="font-medium">قيّم إتقانك للانتقال للبطاقة التالية:</span>
+            <span className="font-medium">
+              قيّم إتقانك للانتقال للبطاقة التالية:
+            </span>
             <span className="hidden sm:inline">اختصارات: 1 / 2 / 3</span>
           </div>
           <div className="grid grid-cols-3 gap-2">
@@ -625,7 +628,9 @@ function FlashcardRow({
           ) : (
             <div className="space-y-2" dir="auto">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-400">الشرح والإجابة</span>
+                <span className="text-xs font-medium text-slate-400">
+                  الشرح والإجابة
+                </span>
                 <div className="flex flex-wrap items-center gap-1">
                   <SpeakButton
                     text={cardFront}
@@ -669,7 +674,9 @@ function FlashcardRow({
           )}
 
           <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-            <span className="text-xs font-medium text-slate-500">حالة المراجعة:</span>
+            <span className="text-xs font-medium text-slate-500">
+              حالة المراجعة:
+            </span>
             {STATUS_ORDER.map((status) => {
               const preview = calculateNextReview(card, status);
               return (
@@ -685,7 +692,8 @@ function FlashcardRow({
                       : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
                   }`}
                 >
-                  {STATUS_META[status].label} · {formatIntervalHint(preview.interval_days)}
+                  {STATUS_META[status].label} ·{" "}
+                  {formatIntervalHint(preview.interval_days)}
                 </button>
               );
             })}
@@ -729,7 +737,9 @@ export default function FlashcardList({
   );
   const [actionError, setActionError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "due" | CardStatus>("all");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "due" | CardStatus
+  >("all");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [studying, setStudying] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
@@ -845,7 +855,9 @@ export default function FlashcardList({
     return (
       <div className="rounded-xl border border-dashed border-slate-300 bg-white/60 px-6 py-12 text-center">
         <Layers className="mx-auto h-10 w-10 text-slate-300" />
-        <p className="mt-3 font-medium text-slate-700">لا توجد بطاقات محفوظة بعد</p>
+        <p className="mt-3 font-medium text-slate-700">
+          لا توجد بطاقات محفوظة بعد
+        </p>
         <p className="mt-1 text-sm text-slate-500">
           حلّل نصاً ثم احفظ بطاقة مراجعة لتظهر هنا.
         </p>

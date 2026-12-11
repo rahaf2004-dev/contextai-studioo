@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
 import {
   BrainCircuit,
   Layers,
@@ -6,11 +7,15 @@ import {
   Loader2,
   History,
   Trash2,
+  LogOut,
+  UserCheck,
 } from "lucide-react";
 import AnalyzeForm from "@/components/AnalyzeForm";
 import AnalysisResult from "@/components/AnalysisResult";
 import FlashcardList from "@/components/FlashcardList";
+import AuthScreen from "@/components/AuthScreen";
 import {
+  supabase,
   listFlashcards,
   updateFlashcard,
   deleteFlashcard,
@@ -27,12 +32,16 @@ const safeTextPreview = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
 
 export default function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+
   const [tab, setTab] = useState<Tab>("analyze");
   const [record, setRecord] = useState<AnalysisRecord | null>(null);
   const [history, setHistory] = useState<AnalysisRecord[]>([]);
   const [cards, setCards] = useState<Flashcard[]>([]);
-  const [cardsLoading, setCardsLoading] = useState(true);
+  const [cardsLoading, setCardsLoading] = useState(false);
   const [cardsError, setCardsError] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
 
   const loadCards = useCallback(async () => {
     setCardsLoading(true);
@@ -50,8 +59,56 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadCards();
-  }, [loadCards]);
+    let active = true;
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      setSession(data.session ?? null);
+      setAuthLoading(false);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (_event, nextSession) => {
+        if (!active) return;
+        setSession((prev) => {
+          const prevUserId = prev?.user?.id ?? null;
+          const nextUserId = nextSession?.user?.id ?? null;
+          if (prevUserId !== nextUserId) {
+            setRecord(null);
+            setHistory([]);
+            setCards([]);
+            setCardsError(null);
+            setTab("analyze");
+          }
+          return nextSession ?? null;
+        });
+        setAuthLoading(false);
+      },
+    );
+
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session?.user?.id) {
+      setCards([]);
+      setCardsLoading(false);
+      return;
+    }
+    void loadCards();
+  }, [session?.user?.id, loadCards]);
+
+  async function handleSignOut() {
+    setSigningOut(true);
+    try {
+      await supabase.auth.signOut();
+    } finally {
+      setSigningOut(false);
+    }
+  }
 
   function handleAnalyzed(newRecord: AnalysisRecord) {
     setRecord(newRecord);
@@ -80,25 +137,65 @@ export default function App() {
     setCards((prev) => prev.filter((c) => c.id !== id));
   }
 
+  if (authLoading) {
+    return (
+      <div
+        className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100 flex items-center justify-center text-slate-600 gap-2 text-sm"
+        dir="rtl"
+      >
+        <Loader2 className="h-5 w-5 animate-spin text-teal-600" />
+        <span>جارٍ التحقق من الجلسة…</span>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return <AuthScreen />;
+  }
+
+  const userEmail = session.user.email || "حساب مسجّل";
+
   return (
     <div
       className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100"
       dir="rtl"
     >
       <header className="border-b border-slate-200 bg-white/80 backdrop-blur sticky top-0 z-10">
-        <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-4">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white">
-            <BrainCircuit className="h-5 w-5" />
-          </span>
-          <div className="flex-1">
-            <h1 className="text-lg font-bold text-slate-900 leading-tight">
-              ContextAI Studio
-            </h1>
-            <p className="text-xs text-slate-500">
-              افهم النصوص في سياقها واحفظ بطاقات مراجعة ذكية
-            </p>
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white shrink-0">
+              <BrainCircuit className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-lg font-bold text-slate-900 leading-tight">
+                ContextAI Studio
+              </h1>
+              <p className="text-xs text-slate-500 truncate">
+                افهم النصوص في سياقها واحفظ بطاقات مراجعة ذكية
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              title={userEmail}
+              className="hidden sm:inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700 max-w-[180px] truncate"
+            >
+              <UserCheck className="h-3.5 w-3.5 text-teal-600 shrink-0" />
+              <span className="truncate">{userEmail}</span>
+            </span>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              disabled={signingOut}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-red-50 hover:border-red-200 hover:text-red-700 disabled:opacity-50"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>خروج</span>
+            </button>
           </div>
         </div>
+
         <nav
           className="mx-auto flex max-w-3xl gap-1 px-4"
           aria-label="التنقل الرئيسي"
