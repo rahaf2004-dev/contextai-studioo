@@ -1,138 +1,98 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  Layers,
-  Loader2,
-  AlertCircle,
-  Plus,
-  ChevronDown,
-  ChevronUp,
   Trash2,
+  Edit3,
   Check,
-  RotateCcw,
-  Search,
-  GraduationCap,
-  Download,
-  Eye,
-  Shuffle,
   X,
-  Copy,
-  Tag,
+  Search,
+  Layers,
   Volume2,
   Square,
+  Copy,
+  Play,
+  RotateCw,
+  CalendarClock,
+  Sparkles,
+  CheckCircle2,
+  Clock,
 } from "lucide-react";
-import type { CardStatus, Flashcard } from "@/lib/api";
+import {
+  calculateNextReview,
+  isCardDueForReview,
+  type CardStatus,
+  type Flashcard,
+} from "@/lib/api";
 import { speakText, stopSpeaking } from "@/lib/speech";
-
-const STATUS_META: Record<CardStatus, { label: string; classes: string }> = {
-  new: { label: "جديدة", classes: "bg-sky-100 text-sky-800 border-sky-200" },
-  learning: {
-    label: "قيد التعلم",
-    classes: "bg-amber-100 text-amber-800 border-amber-200",
-  },
-  mastered: {
-    label: "متقنة",
-    classes: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  },
-};
-
-const STATUS_ORDER: CardStatus[] = ["new", "learning", "mastered"];
-
-const safeStr = (value: unknown): string =>
-  typeof value === "string" ? value : "";
-
-const safeTrim = (value: unknown): string =>
-  typeof value === "string" ? value.trim() : "";
-
-const safeTags = (tags: unknown): string[] =>
-  Array.isArray(tags)
-    ? tags.map((t) => safeTrim(t)).filter(Boolean)
-    : [];
-
-const safeStatus = (status: unknown): CardStatus =>
-  status === "new" || status === "learning" || status === "mastered"
-    ? status
-    : "new";
 
 interface FlashcardListProps {
   cards: Flashcard[];
   loading: boolean;
-  error: string | null;
-  onReload: () => void;
   onUpdate: (id: string, changes: Partial<Flashcard>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
-  onNewCard: () => void;
 }
 
-function downloadFile(filename: string, content: string, mimeType: string) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+const STATUS_META: Record<
+  CardStatus,
+  { label: string; badgeClass: string; activeBtnClass: string }
+> = {
+  new: {
+    label: "جديدة",
+    badgeClass: "bg-sky-50 text-sky-700 border-sky-200",
+    activeBtnClass: "bg-sky-600 text-white border-sky-600",
+  },
+  learning: {
+    label: "قيد التعلم",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
+    activeBtnClass: "bg-amber-600 text-white border-amber-600",
+  },
+  mastered: {
+    label: "متقنة",
+    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    activeBtnClass: "bg-emerald-600 text-white border-emerald-600",
+  },
+};
+
+function normalizeStatus(status: unknown): CardStatus {
+  if (status === "learning" || status === "mastered") return status;
+  return "new";
 }
 
-function SpeakButton({
-  text,
-  id,
-  activeId,
-  setActiveId,
-  label = "استماع",
-}: {
+function formatDueLabel(card: Flashcard, nowMs: number = Date.now()): {
   text: string;
-  id: string;
-  activeId: string | null;
-  setActiveId: (next: string | null) => void;
-  label?: string;
-}) {
-  const isSpeaking = activeId === id;
-
-  function handleToggle() {
-    if (!text) return;
-    if (isSpeaking) {
-      stopSpeaking();
-      setActiveId(null);
-      return;
-    }
-
-    const started = speakText(text, {
-      onStart: () => setActiveId(id),
-      onEnd: () => setActiveId(null),
-    });
-
-    if (!started) {
-      setActiveId(null);
-    }
+  isDue: boolean;
+} {
+  const due = isCardDueForReview(card, nowMs);
+  if (due) {
+    return { text: "مستحقة للمراجعة الآن", isDue: true };
   }
 
-  return (
-    <button
-      type="button"
-      onClick={handleToggle}
-      disabled={!text}
-      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition disabled:opacity-40 ${
-        isSpeaking
-          ? "bg-teal-100 text-teal-800"
-          : "text-slate-600 hover:bg-slate-100"
-      }`}
-    >
-      {isSpeaking ? (
-        <>
-          <Square className="h-3.5 w-3.5 fill-current" />
-          <span>إيقاف</span>
-        </>
-      ) : (
-        <>
-          <Volume2 className="h-3.5 w-3.5 text-teal-600" />
-          <span>{label}</span>
-        </>
-      )}
-    </button>
+  if (!card.next_review_at) {
+    return { text: "مستحقة للمراجعة الآن", isDue: true };
+  }
+
+  const targetMs = Date.parse(card.next_review_at);
+  if (Number.isNaN(targetMs)) {
+    return { text: "مجدولة", isDue: false };
+  }
+
+  const diffDays = Math.max(
+    1,
+    Math.round((targetMs - nowMs) / (1000 * 60 * 60 * 24)),
   );
+
+  if (diffDays === 1) {
+    return { text: "القادمة: بعد يوم واحد", isDue: false };
+  }
+  return { text: `القادمة: بعد ${diffDays} أيام`, isDue: false };
 }
 
-function CopyButton({ text, label = "نسخ" }: { text: string; label?: string }) {
+function formatIntervalPreview(days: number): string {
+  if (days <= 0) return "اليوم";
+  if (days === 1) return "غداً (1 يوم)";
+  return `بعد ${days} أيام`;
+}
+
+function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
 
   async function handleCopy() {
@@ -140,7 +100,7 @@ function CopyButton({ text, label = "نسخ" }: { text: string; label?: string }
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      setTimeout(() => setCopied(false), 1400);
     } catch {
       setCopied(false);
     }
@@ -151,7 +111,7 @@ function CopyButton({ text, label = "نسخ" }: { text: string; label?: string }
       type="button"
       onClick={handleCopy}
       disabled={!text}
-      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:opacity-40"
+      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
     >
       {copied ? (
         <>
@@ -168,499 +128,32 @@ function CopyButton({ text, label = "نسخ" }: { text: string; label?: string }
   );
 }
 
-function StudyDeckModal({
-  cards,
-  onClose,
-  onUpdate,
-}: {
-  cards: Flashcard[];
-  onClose: () => void;
-  onUpdate: (id: string, changes: Partial<Flashcard>) => Promise<void>;
-}) {
-  const [deck, setDeck] = useState<Flashcard[]>(() =>
-    Array.isArray(cards) ? cards : []
-  );
-  const [index, setIndex] = useState(0);
-  const [showBack, setShowBack] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [speakingId, setSpeakingId] = useState<string | null>(null);
-
-  useEffect(() => {
-    setDeck((prev) => {
-      const incoming = Array.isArray(cards) ? cards : [];
-      if (prev.length === 0) return incoming;
-      const incomingMap = new Map(incoming.map((c) => [c.id, c]));
-      const merged = prev
-        .filter((c) => incomingMap.has(c.id))
-        .map((c) => ({ ...c, ...incomingMap.get(c.id) }));
-      return merged.length > 0 ? merged : incoming;
-    });
-  }, [cards]);
-
-  useEffect(() => {
-    stopSpeaking();
-    setSpeakingId(null);
-  }, [index, showBack]);
-
-  useEffect(() => {
-    return () => {
-      stopSpeaking();
-    };
-  }, []);
-
-  const safeIndex = deck.length > 0 ? index % deck.length : 0;
-  const current = deck[safeIndex];
-  const currentFront = safeStr(current?.front);
-  const currentBack = safeStr(current?.back);
-  const currentContext = safeTrim(current?.context_text);
-  const currentStatus = safeStatus(current?.status);
-
-  function handleShuffle() {
-    stopSpeaking();
-    setSpeakingId(null);
-    const copy = [...deck];
-    for (let i = copy.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [copy[i], copy[j]] = [copy[j], copy[i]];
-    }
-    setDeck(copy);
-    setIndex(0);
-    setShowBack(false);
-  }
-
-  async function handleRate(status: CardStatus) {
-    if (!current?.id || busy) return;
-    stopSpeaking();
-    setSpeakingId(null);
-    setBusy(true);
-    try {
-      await onUpdate(current.id, { status });
-      setDeck((prev) =>
-        prev.map((c) => (c.id === current.id ? { ...c, status } : c))
-      );
-      setShowBack(false);
-      setIndex((prev) => (prev + 1 < deck.length ? prev + 1 : 0));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        stopSpeaking();
-        onClose();
-        return;
-      }
-      if (busy || !current) return;
-      if (!showBack && (e.key === " " || e.key === "Enter")) {
-        e.preventDefault();
-        setShowBack(true);
-        return;
-      }
-      if (e.key === "1") {
-        e.preventDefault();
-        void handleRate("new");
-      } else if (e.key === "2") {
-        e.preventDefault();
-        void handleRate("learning");
-      } else if (e.key === "3") {
-        e.preventDefault();
-        void handleRate("mastered");
-      }
-    }
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  });
-
-  if (deck.length === 0 || !current) return null;
-
-  const progressPct = Math.round(((safeIndex + 1) / deck.length) * 100);
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="وضع المراجعة التفاعلي"
-      className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
-    >
-      <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl space-y-5">
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-2">
-              <GraduationCap className="h-5 w-5 text-teal-600" />
-              <h2 className="font-bold text-slate-900">جلسة مراجعة البطاقات</h2>
-              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-                {safeIndex + 1} / {deck.length}
-              </span>
-              <span
-                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${STATUS_META[currentStatus].classes}`}
-              >
-                {STATUS_META[currentStatus].label}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleShuffle}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-              >
-                <Shuffle className="h-3.5 w-3.5" />
-                خلط
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  stopSpeaking();
-                  onClose();
-                }}
-                aria-label="إغلاق جلسة المراجعة"
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-            <div
-              className="h-full bg-teal-600 transition-all duration-300"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5 min-h-[180px] flex flex-col justify-between space-y-4">
-          <div className="space-y-2" dir="auto">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-700">
-                الوجه
-              </span>
-              <div className="flex items-center gap-1">
-                <SpeakButton
-                  text={currentFront}
-                  id="study-front"
-                  activeId={speakingId}
-                  setActiveId={setSpeakingId}
-                />
-                <CopyButton text={currentFront} />
-              </div>
-            </div>
-            <p className="text-base font-semibold text-slate-900 leading-relaxed whitespace-pre-line">
-              {currentFront}
-            </p>
-          </div>
-
-          {showBack ? (
-            <div className="border-t border-slate-200 pt-3 space-y-2" dir="auto">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  الظهر والشرح
-                </span>
-                <div className="flex items-center gap-1">
-                  <SpeakButton
-                    text={currentBack}
-                    id="study-back"
-                    activeId={speakingId}
-                    setActiveId={setSpeakingId}
-                  />
-                  <CopyButton text={currentBack} />
-                </div>
-              </div>
-              <p className="text-sm text-slate-800 whitespace-pre-line leading-relaxed">
-                {currentBack}
-              </p>
-              {currentContext && (
-                <p className="rounded-lg bg-white px-3 py-2 text-xs text-slate-500 border border-slate-200/70 whitespace-pre-line">
-                  {currentContext}
-                </p>
-              )}
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowBack(true)}
-              className="self-start inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-            >
-              <Eye className="h-3.5 w-3.5" />
-              إظهار الإجابة (Space)
-            </button>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span className="font-medium">قيّم إتقانك للانتقال للبطاقة التالية:</span>
-            <span className="hidden sm:inline">اختصارات: 1 / 2 / 3</span>
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            {STATUS_ORDER.map((status, idx) => (
-              <button
-                key={status}
-                type="button"
-                disabled={busy}
-                onClick={() => handleRate(status)}
-                className={`rounded-xl border px-3 py-2 text-xs font-semibold transition hover:opacity-90 disabled:opacity-60 ${STATUS_META[status].classes}`}
-              >
-                {STATUS_META[status].label} ({idx + 1})
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function FlashcardRow({
-  card,
-  onUpdate,
-  onDelete,
-  speakingId,
-  setSpeakingId,
-}: Pick<FlashcardListProps, "onUpdate" | "onDelete"> & {
-  card: Flashcard;
-  speakingId: string | null;
-  setSpeakingId: (next: string | null) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [front, setFront] = useState(() => safeStr(card?.front));
-  const [back, setBack] = useState(() => safeStr(card?.back));
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    setFront(safeStr(card?.front));
-    setBack(safeStr(card?.back));
-  }, [card?.front, card?.back]);
-
-  async function handleStatusChange(status: CardStatus) {
-    if (!card?.id || busy) return;
-    setBusy(true);
-    try {
-      await onUpdate(card.id, { status });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleSaveEdit() {
-    if (!card?.id || busy) return;
-    const cleanFront = safeTrim(front);
-    const cleanBack = safeTrim(back);
-    if (cleanFront.length === 0 || cleanBack.length === 0) return;
-    setBusy(true);
-    try {
-      await onUpdate(card.id, { front: cleanFront, back: cleanBack });
-      setEditing(false);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleDelete() {
-    if (!card?.id || busy) return;
-    setBusy(true);
-    try {
-      await onDelete(card.id);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const cardStatus = safeStatus(card?.status);
-  const meta = STATUS_META[cardStatus];
-  const cardFront = safeStr(card?.front);
-  const cardBack = safeStr(card?.back);
-  const cardContext = safeTrim(card?.context_text);
-  const tags = safeTags(card?.tags);
-  const rowKey = card?.id || cardFront;
-
-  return (
-    <li className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-right hover:bg-slate-50 transition"
-      >
-        <span className="flex-1 min-w-0">
-          <span className="block truncate font-medium text-slate-900" dir="auto">
-            {cardFront}
-          </span>
-          <span className="mt-1 inline-flex items-center gap-2">
-            <span
-              className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium ${meta.classes}`}
-            >
-              {meta.label}
-            </span>
-            {tags.slice(0, 2).map((tag) => (
-              <span
-                key={tag}
-                className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600"
-              >
-                {tag}
-              </span>
-            ))}
-          </span>
-        </span>
-        {expanded ? (
-          <ChevronUp className="h-5 w-5 shrink-0 text-slate-400" />
-        ) : (
-          <ChevronDown className="h-5 w-5 shrink-0 text-slate-400" />
-        )}
-      </button>
-
-      {expanded && (
-        <div className="border-t border-slate-100 px-4 py-4 space-y-4">
-          {editing ? (
-            <div className="space-y-3">
-              <textarea
-                value={front}
-                onChange={(e) => setFront(e.target.value)}
-                rows={2}
-                aria-label="وجه البطاقة"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
-                dir="auto"
-              />
-              <textarea
-                value={back}
-                onChange={(e) => setBack(e.target.value)}
-                rows={3}
-                aria-label="ظهر البطاقة"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
-                dir="auto"
-              />
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={handleSaveEdit}
-                  disabled={busy}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:opacity-60"
-                >
-                  <Check className="h-4 w-4" />
-                  احفظ التعديل
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditing(false);
-                    setFront(cardFront);
-                    setBack(cardBack);
-                  }}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
-                >
-                  إلغاء
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-2" dir="auto">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-400">الشرح والإجابة</span>
-                <div className="flex flex-wrap items-center gap-1">
-                  <SpeakButton
-                    text={cardFront}
-                    id={`row-front-${rowKey}`}
-                    activeId={speakingId}
-                    setActiveId={setSpeakingId}
-                    label="نطق الوجه"
-                  />
-                  <SpeakButton
-                    text={cardBack}
-                    id={`row-back-${rowKey}`}
-                    activeId={speakingId}
-                    setActiveId={setSpeakingId}
-                    label="نطق الظهر"
-                  />
-                  <CopyButton text={cardFront} label="نسخ الوجه" />
-                  <CopyButton text={cardBack} label="نسخ الظهر" />
-                </div>
-              </div>
-              <p className="text-slate-900 whitespace-pre-line leading-relaxed">
-                {cardBack}
-              </p>
-              {cardContext && (
-                <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-500 italic leading-relaxed whitespace-pre-line">
-                  {cardContext}
-                </p>
-              )}
-              {tags.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-medium text-teal-800"
-                    >
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-            <span className="text-xs font-medium text-slate-500">حالة المراجعة:</span>
-            {STATUS_ORDER.map((status) => (
-              <button
-                key={status}
-                type="button"
-                disabled={busy || cardStatus === status}
-                onClick={() => handleStatusChange(status)}
-                className={`rounded-full border px-2.5 py-1 text-xs font-medium transition disabled:opacity-100 ${
-                  cardStatus === status
-                    ? STATUS_META[status].classes
-                    : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
-                }`}
-              >
-                {STATUS_META[status].label}
-              </button>
-            ))}
-            <span className="flex-1" />
-            <button
-              type="button"
-              onClick={() => setEditing((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              {editing ? "إغلاق التعديل" : "تعديل"}
-            </button>
-            <button
-              type="button"
-              onClick={handleDelete}
-              disabled={busy}
-              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-60"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              حذف
-            </button>
-          </div>
-        </div>
-      )}
-    </li>
-  );
-}
-
 export default function FlashcardList({
   cards,
   loading,
-  error,
-  onReload,
   onUpdate,
   onDelete,
-  onNewCard,
 }: FlashcardListProps) {
-  const safeCards = useMemo(
-    () => (Array.isArray(cards) ? cards : []),
-    [cards]
-  );
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | CardStatus>("all");
-  const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [studying, setStudying] = useState(false);
+  const safeCards = Array.isArray(cards) ? cards : [];
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "due" | CardStatus>("all");
+  const [selectedTag, setSelectedTag] = useState<string>("all");
+
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editFront, setEditFront] = useState("");
+  const [editBack, setEditBack] = useState("");
+  const [editTags, setEditTags] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+
+  // وضع المراجعة التفاعلي
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewQueue, setReviewQueue] = useState<string[]>([]);
+  const [reviewIndex, setReviewIndex] = useState(0);
+  const [showBackInReview, setShowBackInReview] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -668,295 +161,762 @@ export default function FlashcardList({
     };
   }, []);
 
-  const counts = useMemo(
-    () => ({
-      all: safeCards.length,
-      new: safeCards.filter((c) => safeStatus(c?.status) === "new").length,
-      learning: safeCards.filter((c) => safeStatus(c?.status) === "learning")
-        .length,
-      mastered: safeCards.filter((c) => safeStatus(c?.status) === "mastered")
-        .length,
-    }),
-    [safeCards]
-  );
+  const stats = useMemo(() => {
+    const now = Date.now();
+    let dueCount = 0;
+    let masteredCount = 0;
+    let learningCount = 0;
+    let newCount = 0;
 
-  const availableTags = useMemo(() => {
-    const set = new Set<string>();
-    safeCards.forEach((c) => safeTags(c?.tags).forEach((t) => set.add(t)));
-    return Array.from(set);
+    for (const card of safeCards) {
+      const st = normalizeStatus(card.status);
+      if (st === "mastered") masteredCount += 1;
+      else if (st === "learning") learningCount += 1;
+      else newCount += 1;
+
+      if (isCardDueForReview(card, now)) {
+        dueCount += 1;
+      }
+    }
+
+    const total = safeCards.length;
+    const masteryPercent = total > 0 ? Math.round((masteredCount / total) * 100) : 0;
+
+    return {
+      total,
+      dueCount,
+      masteredCount,
+      learningCount,
+      newCount,
+      masteryPercent,
+    };
+  }, [safeCards]);
+
+  const allTags = useMemo(() => {
+    const tagSet = new Set<string>();
+    for (const card of safeCards) {
+      if (Array.isArray(card.tags)) {
+        for (const t of card.tags) {
+          const clean = typeof t === "string" ? t.trim() : "";
+          if (clean) tagSet.add(clean);
+        }
+      }
+    }
+    return Array.from(tagSet).sort((a, b) => a.localeCompare(b, "ar"));
   }, [safeCards]);
 
   const filteredCards = useMemo(() => {
-    const q = safeTrim(query).toLowerCase();
+    const now = Date.now();
+    const q = searchQuery.trim().toLowerCase();
+
     return safeCards.filter((card) => {
-      const cardStatus = safeStatus(card?.status);
-      const matchesStatus = statusFilter === "all" || cardStatus === statusFilter;
-      if (!matchesStatus) return false;
+      const st = normalizeStatus(card.status);
 
-      const tags = safeTags(card?.tags);
-      if (selectedTag && !tags.includes(selectedTag)) return false;
+      if (statusFilter === "due" && !isCardDueForReview(card, now)) {
+        return false;
+      }
+      if (
+        statusFilter !== "all" &&
+        statusFilter !== "due" &&
+        st !== statusFilter
+      ) {
+        return false;
+      }
 
-      if (!q) return true;
+      if (selectedTag !== "all") {
+        const cardTags = Array.isArray(card.tags) ? card.tags : [];
+        if (!cardTags.includes(selectedTag)) return false;
+      }
 
-      const front = safeStr(card?.front).toLowerCase();
-      const back = safeStr(card?.back).toLowerCase();
-      const contextText = safeStr(card?.context_text).toLowerCase();
+      if (q) {
+        const frontMatch = (card.front || "").toLowerCase().includes(q);
+        const backMatch = (card.back || "").toLowerCase().includes(q);
+        const tagMatch = Array.isArray(card.tags)
+          ? card.tags.some((t) => (t || "").toLowerCase().includes(q))
+          : false;
+        if (!frontMatch && !backMatch && !tagMatch) return false;
+      }
 
-      return (
-        front.includes(q) ||
-        back.includes(q) ||
-        contextText.includes(q) ||
-        tags.some((t) => t.toLowerCase().includes(q))
-      );
+      return true;
     });
-  }, [safeCards, query, statusFilter, selectedTag]);
+  }, [safeCards, searchQuery, statusFilter, selectedTag]);
 
-  function handleExportMarkdown() {
-    const md = filteredCards
-      .map((c, i) => {
-        const st = safeStatus(c?.status);
-        const front = safeStr(c?.front);
-        const back = safeStr(c?.back).replace(/\n+/g, " | ");
-        const tags = safeTags(c?.tags);
-        return `### ${i + 1}. ${front}\n- **الحالة:** ${STATUS_META[st].label}\n- **الإجابة / الشرح:** ${back}${
-          tags.length ? `\n- **الوسوم:** ${tags.join(", ")}` : ""
-        }`;
-      })
-      .join("\n\n");
-    downloadFile("contextai-flashcards.md", md, "text/markdown;charset=utf-8");
+  function toggleSpeak(text: string, id: string) {
+    if (!text.trim()) return;
+    if (speakingId === id) {
+      stopSpeaking();
+      setSpeakingId(null);
+      return;
+    }
+
+    const ok = speakText(text, {
+      onStart: () => setSpeakingId(id),
+      onEnd: () => setSpeakingId(null),
+    });
+    if (!ok) setSpeakingId(null);
   }
 
-  function handleExportJson() {
-    downloadFile(
-      "contextai-flashcards.json",
-      JSON.stringify(filteredCards, null, 2),
-      "application/json;charset=utf-8"
-    );
+  function toggleExpand(id: string) {
+    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  }
+
+  function startEdit(card: Flashcard) {
+    setEditingId(card.id);
+    setEditFront(card.front || "");
+    setEditBack(card.back || "");
+    setEditTags(Array.isArray(card.tags) ? card.tags.join("، ") : "");
+    setExpandedIds((prev) => ({ ...prev, [card.id]: true }));
+    setFeedbackError(null);
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setEditFront("");
+    setEditBack("");
+    setEditTags("");
+  }
+
+  async function handleSaveEdit(id: string) {
+    const cleanFront = editFront.trim();
+    const cleanBack = editBack.trim();
+    if (!cleanFront || !cleanBack) {
+      setFeedbackError("وجه البطاقة وظهرها مطلوبان.");
+      return;
+    }
+
+    setBusyId(id);
+    setFeedbackError(null);
+    try {
+      const parsedTags = editTags
+        .split(/[,،]/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+
+      await onUpdate(id, {
+        front: cleanFront,
+        back: cleanBack,
+        tags: parsedTags,
+      });
+      setEditingId(null);
+    } catch (err) {
+      setFeedbackError(
+        err instanceof Error ? err.message : "تعذّر حفظ تعديلات البطاقة.",
+      );
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRateCard(card: Flashcard, nextStatus: CardStatus) {
+    setBusyId(card.id);
+    setFeedbackError(null);
+    try {
+      const schedule = calculateNextReview(card, nextStatus);
+      await onUpdate(card.id, {
+        status: schedule.status,
+        interval_days: schedule.interval_days,
+        ease_factor: schedule.ease_factor,
+        next_review_at: schedule.next_review_at,
+      });
+    } catch (err) {
+      setFeedbackError(
+        err instanceof Error ? err.message : "تعذّر تحديث جدول المراجعة.",
+      );
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDeleteCard(id: string) {
+    setBusyId(id);
+    setFeedbackError(null);
+    try {
+      await onDelete(id);
+    } catch (err) {
+      setFeedbackError(
+        err instanceof Error ? err.message : "تعذّر حذف البطاقة.",
+      );
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function startReviewSession(onlyDue: boolean) {
+    const now = Date.now();
+    const pool = onlyDue
+      ? safeCards.filter((c) => isCardDueForReview(c, now))
+      : filteredCards.length > 0
+        ? filteredCards
+        : safeCards;
+
+    if (pool.length === 0) return;
+
+    stopSpeaking();
+    setSpeakingId(null);
+    setReviewQueue(pool.map((c) => c.id));
+    setReviewIndex(0);
+    setShowBackInReview(false);
+    setReviewOpen(true);
+    setFeedbackError(null);
+  }
+
+  function closeReviewSession() {
+    stopSpeaking();
+    setSpeakingId(null);
+    setReviewOpen(false);
+    setShowBackInReview(false);
+  }
+
+  const activeReviewCard = useMemo(() => {
+    if (!reviewOpen || reviewQueue.length === 0) return null;
+    const targetId = reviewQueue[reviewIndex];
+    return safeCards.find((c) => c.id === targetId) ?? null;
+  }, [reviewOpen, reviewQueue, reviewIndex, safeCards]);
+
+  async function handleReviewRating(nextStatus: CardStatus) {
+    if (!activeReviewCard) return;
+    await handleRateCard(activeReviewCard, nextStatus);
+    setShowBackInReview(false);
+    if (reviewIndex + 1 < reviewQueue.length) {
+      setReviewIndex((prev) => prev + 1);
+    } else {
+      closeReviewSession();
+    }
   }
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center gap-2 py-16 text-slate-500">
-        <Loader2 className="h-5 w-5 animate-spin" />
-        جارٍ تحميل البطاقات…
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="space-y-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-        <div className="flex items-start gap-2">
-          <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
-          <span>{error}</span>
-        </div>
-        <button
-          type="button"
-          onClick={onReload}
-          className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700"
-        >
-          أعد المحاولة
-        </button>
+      <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 shadow-sm">
+        جارٍ تحميل بطاقاتك الذكية…
       </div>
     );
   }
 
   if (safeCards.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-white/60 px-6 py-12 text-center">
-        <Layers className="mx-auto h-10 w-10 text-slate-300" />
-        <p className="mt-3 font-medium text-slate-700">لا توجد بطاقات محفوظة بعد</p>
-        <p className="mt-1 text-sm text-slate-500">
-          حلّل نصاً ثم احفظ بطاقة مراجعة لتظهر هنا.
+      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-2">
+        <Layers className="mx-auto h-8 w-8 text-slate-400" />
+        <p className="text-base font-semibold text-slate-800">
+          لا توجد بطاقات محفوظة بعد
         </p>
-        <button
-          type="button"
-          onClick={onNewCard}
-          className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-teal-700"
-        >
-          <Plus className="h-4 w-4" />
-          ابدأ بتحليل نص
-        </button>
+        <p className="text-sm text-slate-500">
+          حلّل نصاً من تبويب «تحليل نص» ثم احفظ البطاقة الرئيسية أو البطاقات الذكية لتبدأ مراجعتها بنظام التكرار المتباعد.
+        </p>
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="h-4 w-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="ابحث في البطاقات أو الوسوم أو السياق…"
-              className="w-full rounded-lg border border-slate-200 bg-slate-50/70 pr-9 pl-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20"
-            />
+    <div className="space-y-5" dir="auto">
+      {/* لوحة إحصائيات التكرار المتباعد */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-teal-600" />
+              مكتبة البطاقات والتكرار المتباعد (SRS)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              نسبة الإتقان الكلية: <strong className="text-slate-800">{stats.masteryPercent}%</strong> ({stats.masteredCount} من {stats.total})
+            </p>
           </div>
-          <div className="flex items-center gap-1.5">
+
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                stopSpeaking();
-                setSpeakingId(null);
-                setStudying(true);
-              }}
-              disabled={filteredCards.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-teal-700 disabled:opacity-50"
+              onClick={() => startReviewSession(true)}
+              disabled={stats.dueCount === 0}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <GraduationCap className="h-4 w-4" />
-              وضع المراجعة ({filteredCards.length})
+              <Play className="h-3.5 w-3.5 fill-current" />
+              مراجعة المستحقة اليوم ({stats.dueCount})
             </button>
+
             <button
               type="button"
-              onClick={handleExportMarkdown}
-              disabled={filteredCards.length === 0}
-              title="تصدير Markdown"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+              onClick={() => startReviewSession(false)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
             >
-              <Download className="h-3.5 w-3.5" />
-              MD
-            </button>
-            <button
-              type="button"
-              onClick={handleExportJson}
-              disabled={filteredCards.length === 0}
-              title="تصدير JSON"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              JSON
+              <RotateCw className="h-3.5 w-3.5" />
+              جلسة مراجعة للمعروض ({filteredCards.length})
             </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              { id: "all", label: `الكل (${counts.all})` },
-              { id: "new", label: `جديدة (${counts.new})` },
-              { id: "learning", label: `قيد التعلم (${counts.learning})` },
-              { id: "mastered", label: `متقنة (${counts.mastered})` },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setStatusFilter(item.id)}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                statusFilter === item.id
-                  ? "bg-slate-900 text-white"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+        {/* شريط التقدم */}
+        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+          <div
+            className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+            style={{ width: `${stats.masteryPercent}%` }}
+          />
         </div>
 
-        {availableTags.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
-              <Tag className="h-3 w-3" />
-              الوسوم:
-            </span>
-            {availableTags.map((tag) => {
-              const active = selectedTag === tag;
+        {/* بطاقات الأرقام السريعة */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+          <div className="rounded-xl border border-teal-100 bg-teal-50/60 px-3.5 py-2.5">
+            <div className="flex items-center justify-between text-xs text-teal-800 font-medium">
+              <span>مستحقة اليوم</span>
+              <Clock className="h-3.5 w-3.5 text-teal-600" />
+            </div>
+            <p className="text-xl font-bold text-teal-950 mt-1">{stats.dueCount}</p>
+          </div>
+
+          <div className="rounded-xl border border-sky-100 bg-sky-50/60 px-3.5 py-2.5">
+            <div className="flex items-center justify-between text-xs text-sky-800 font-medium">
+              <span>جديدة</span>
+              <Sparkles className="h-3.5 w-3.5 text-sky-600" />
+            </div>
+            <p className="text-xl font-bold text-sky-950 mt-1">{stats.newCount}</p>
+          </div>
+
+          <div className="rounded-xl border border-amber-100 bg-amber-50/60 px-3.5 py-2.5">
+            <div className="flex items-center justify-between text-xs text-amber-800 font-medium">
+              <span>قيد التعلم</span>
+              <CalendarClock className="h-3.5 w-3.5 text-amber-600" />
+            </div>
+            <p className="text-xl font-bold text-amber-950 mt-1">{stats.learningCount}</p>
+          </div>
+
+          <div className="rounded-xl border border-emerald-100 bg-emerald-50/60 px-3.5 py-2.5">
+            <div className="flex items-center justify-between text-xs text-emerald-800 font-medium">
+              <span>متقنة</span>
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+            </div>
+            <p className="text-xl font-bold text-emerald-950 mt-1">{stats.masteredCount}</p>
+          </div>
+        </div>
+      </div>
+
+      {/* نافذة / لوحة جلسة المراجعة التفاعلية */}
+      {reviewOpen && activeReviewCard && (
+        <div className="rounded-2xl border-2 border-teal-500/40 bg-white p-6 shadow-md space-y-5">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-teal-800">
+              <span className="rounded-full bg-teal-100 px-2.5 py-1">
+                بطاقة {reviewIndex + 1} من {reviewQueue.length}
+              </span>
+              <span className="text-slate-500">
+                معامل السهولة: {(activeReviewCard.ease_factor ?? 2.5).toFixed(2)}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={closeReviewSession}
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+            >
+              <X className="h-4 w-4" />
+              إنهاء الجلسة
+            </button>
+          </div>
+
+          <div className="space-y-4 text-center py-2">
+            <div className="space-y-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                وجه البطاقة
+              </span>
+              <p className="text-xl font-bold text-slate-900 leading-relaxed whitespace-pre-line">
+                {activeReviewCard.front}
+              </p>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    toggleSpeak(activeReviewCard.front, `review-front-${activeReviewCard.id}`)
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  {speakingId === `review-front-${activeReviewCard.id}` ? (
+                    <>
+                      <Square className="h-3.5 w-3.5 fill-current text-teal-600" />
+                      <span>إيقاف</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="h-3.5 w-3.5 text-teal-600" />
+                      <span>نطق الوجه</span>
+                    </>
+                  )}
+                </button>
+                <CopyButton text={activeReviewCard.front} label="نسخ الوجه" />
+              </div>
+            </div>
+
+            {!showBackInReview ? (
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBackInReview(true)}
+                  className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800"
+                >
+                  إظهار الإجابة والظهر
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3 text-right">
+                <span className="text-[11px] font-semibold text-teal-700">
+                  الظهر / الشرح
+                </span>
+                <p className="text-base text-slate-800 leading-relaxed whitespace-pre-line">
+                  {activeReviewCard.back}
+                </p>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      toggleSpeak(activeReviewCard.back, `review-back-${activeReviewCard.id}`)
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    {speakingId === `review-back-${activeReviewCard.id}` ? (
+                      <>
+                        <Square className="h-3.5 w-3.5 fill-current text-teal-600" />
+                        <span>إيقاف</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-3.5 w-3.5 text-teal-600" />
+                        <span>نطق الظهر</span>
+                      </>
+                    )}
+                  </button>
+                  <CopyButton text={activeReviewCard.back} label="نسخ الظهر" />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* أزرار تقييم التكرار المتباعد */}
+          <div className="grid grid-cols-3 gap-2.5 pt-2">
+            {(["new", "learning", "mastered"] as CardStatus[]).map((st) => {
+              const preview = calculateNextReview(activeReviewCard, st);
               return (
                 <button
-                  key={tag}
+                  key={st}
                   type="button"
-                  onClick={() => setSelectedTag(active ? null : tag)}
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
-                    active
-                      ? "border-teal-600 bg-teal-600 text-white"
-                      : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
-                  }`}
+                  disabled={busyId === activeReviewCard.id}
+                  onClick={() => handleReviewRating(st)}
+                  className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-center transition hover:border-teal-400 hover:bg-teal-50/40 disabled:opacity-50"
                 >
-                  {tag}
+                  <span className="text-xs font-bold text-slate-900">
+                    {STATUS_META[st].label}
+                  </span>
+                  <span className="text-[11px] text-slate-500 mt-0.5">
+                    {formatIntervalPreview(preview.interval_days)}
+                  </span>
                 </button>
               );
             })}
-            {selectedTag && (
-              <button
-                type="button"
-                onClick={() => setSelectedTag(null)}
-                className="text-[11px] text-teal-700 hover:underline"
-              >
-                إلغاء الوسم
-              </button>
-            )}
           </div>
-        )}
-      </div>
-
-      {actionError && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-        >
-          <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
-          <span>{actionError}</span>
         </div>
       )}
 
+      {/* شريط البحث والفلترة */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+        <div className="flex flex-col sm:flex-row gap-3">
+          <div className="relative flex-1">
+            <Search className="h-4 w-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ابحث في وجه البطاقة أو ظهرها أو الوسوم…"
+              className="w-full rounded-xl border border-slate-300 pr-9 pl-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+            />
+          </div>
+
+          {allTags.length > 0 && (
+            <select
+              value={selectedTag}
+              onChange={(e) => setSelectedTag(e.target.value)}
+              aria-label="تصفية حسب الوسم"
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-500 focus:outline-none"
+            >
+              <option value="all">جميع الوسوم</option>
+              {allTags.map((tag) => (
+                <option key={tag} value={tag}>
+                  #{tag}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              { key: "all", label: `الكل (${stats.total})` },
+              { key: "due", label: `مستحقة اليوم (${stats.dueCount})` },
+              { key: "new", label: `جديدة (${stats.newCount})` },
+              { key: "learning", label: `قيد التعلم (${stats.learningCount})` },
+              { key: "mastered", label: `متقنة (${stats.masteredCount})` },
+            ] as const
+          ).map((tab) => {
+            const active = statusFilter === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setStatusFilter(tab.key)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                  active
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {feedbackError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+        >
+          {feedbackError}
+        </div>
+      )}
+
+      {/* قائمة البطاقات */}
       {filteredCards.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 px-6 py-10 text-center text-sm text-slate-500">
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
           لا توجد بطاقات مطابقة للبحث أو الفلتر الحالي.
         </div>
       ) : (
         <ul className="space-y-3">
-          {filteredCards.map((card, idx) => (
-            <FlashcardRow
-              key={card?.id || idx}
-              card={card}
-              speakingId={speakingId}
-              setSpeakingId={setSpeakingId}
-              onUpdate={async (id, changes) => {
-                setActionError(null);
-                try {
-                  await onUpdate(id, changes);
-                } catch (err) {
-                  setActionError(
-                    err instanceof Error ? err.message : "تعذّر تحديث البطاقة."
-                  );
-                }
-              }}
-              onDelete={async (id) => {
-                setActionError(null);
-                try {
-                  await onDelete(id);
-                } catch (err) {
-                  setActionError(
-                    err instanceof Error ? err.message : "تعذّر حذف البطاقة."
-                  );
-                }
-              }}
-            />
-          ))}
-        </ul>
-      )}
+          {filteredCards.map((card) => {
+            const st = normalizeStatus(card.status);
+            const meta = STATUS_META[st];
+            const dueInfo = formatDueLabel(card);
+            const isExpanded = Boolean(expandedIds[card.id]);
+            const isEditing = editingId === card.id;
+            const isBusy = busyId === card.id;
+            const cardTags = Array.isArray(card.tags) ? card.tags : [];
 
-      {studying && (
-        <StudyDeckModal
-          cards={filteredCards}
-          onClose={() => {
-            stopSpeaking();
-            setStudying(false);
-          }}
-          onUpdate={async (id, changes) => {
-            setActionError(null);
-            try {
-              await onUpdate(id, changes);
-            } catch (err) {
-              setActionError(
-                err instanceof Error ? err.message : "تعذّر تحديث البطاقة."
-              );
-            }
-          }}
-        />
+            return (
+              <li
+                key={card.id}
+                className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm transition hover:border-slate-300 space-y-3"
+              >
+                {/* رأس البطاقة */}
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => toggleExpand(card.id)}
+                    className="flex-1 min-w-[200px] text-right space-y-1.5"
+                  >
+                    <p className="text-base font-bold text-slate-900 leading-relaxed whitespace-pre-line">
+                      {card.front}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
+                      >
+                        {meta.label}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                          dueInfo.isDue
+                            ? "border-teal-200 bg-teal-50 text-teal-800"
+                            : "border-slate-200 bg-slate-50 text-slate-600"
+                        }`}
+                      >
+                        <CalendarClock className="h-3 w-3" />
+                        {dueInfo.text}
+                      </span>
+                    </div>
+                  </button>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => startEdit(card)}
+                      disabled={isBusy}
+                      className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>تعديل</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteCard(card.id)}
+                      disabled={isBusy}
+                      className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>حذف</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* المحتوى الموسّع أو وضع التعديل */}
+                {(isExpanded || isEditing) && (
+                  <div className="border-t border-slate-100 pt-3 space-y-3">
+                    {isEditing ? (
+                      <div className="space-y-3">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            وجه البطاقة
+                          </label>
+                          <textarea
+                            value={editFront}
+                            onChange={(e) => setEditFront(e.target.value)}
+                            rows={2}
+                            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            ظهر البطاقة / الشرح
+                          </label>
+                          <textarea
+                            value={editBack}
+                            onChange={(e) => setEditBack(e.target.value)}
+                            rows={3}
+                            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            الوسوم (مفصولة بفاصلة)
+                          </label>
+                          <input
+                            type="text"
+                            value={editTags}
+                            onChange={(e) => setEditTags(e.target.value)}
+                            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:outline-none"
+                          />
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEdit(card.id)}
+                            disabled={isBusy}
+                            className="inline-flex items-center gap-1 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            <span>حفظ التعديل</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelEdit}
+                            disabled={isBusy}
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            <span>إلغاء</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-500">
+                            الشرح والإجابة
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleSpeak(card.front, `front-${card.id}`)
+                              }
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                            >
+                              {speakingId === `front-${card.id}` ? (
+                                <>
+                                  <Square className="h-3.5 w-3.5 fill-current text-teal-600" />
+                                  <span>إيقاف</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="h-3.5 w-3.5 text-teal-600" />
+                                  <span>نطق الوجه</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleSpeak(card.back, `back-${card.id}`)
+                              }
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                            >
+                              {speakingId === `back-${card.id}` ? (
+                                <>
+                                  <Square className="h-3.5 w-3.5 fill-current text-teal-600" />
+                                  <span>إيقاف</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="h-3.5 w-3.5 text-teal-600" />
+                                  <span>نطق الظهر</span>
+                                </>
+                              )}
+                            </button>
+
+                            <CopyButton text={card.front} label="نسخ الوجه" />
+                            <CopyButton text={card.back} label="نسخ الظهر" />
+                          </div>
+                        </div>
+
+                        <p className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 leading-relaxed whitespace-pre-line">
+                          {card.back}
+                        </p>
+
+                        {cardTags.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {cardTags.map((tag, idx) => (
+                              <span
+                                key={`${tag}-${idx}`}
+                                className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-medium text-teal-800"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* أزرار تقييم حالة التكرار المتباعد */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                  <span className="text-xs font-medium text-slate-500">
+                    تقييم المراجعة (SRS):
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(["new", "learning", "mastered"] as CardStatus[]).map(
+                      (targetSt) => {
+                        const isCurrent = st === targetSt;
+                        const nextPreview = calculateNextReview(card, targetSt);
+                        return (
+                          <button
+                            key={targetSt}
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRateCard(card, targetSt)}
+                            title={`الموعد التالي: ${formatIntervalPreview(nextPreview.interval_days)}`}
+                            className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition disabled:opacity-50 ${
+                              isCurrent
+                                ? STATUS_META[targetSt].activeBtnClass
+                                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            {STATUS_META[targetSt].label}
+                          </button>
+                        );
+                      },
+                    )}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );
