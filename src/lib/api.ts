@@ -117,6 +117,18 @@ async function handleDb<T>(
   return data;
 }
 
+async function requireUser() {
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    throw new ApiError("يجب تسجيل الدخول أولاً.");
+  }
+
+  return user;
+}
+
 export function isCardDueForReview(
   card: Pick<Flashcard, "status" | "next_review_at">,
   nowMs: number = Date.now(),
@@ -337,10 +349,19 @@ export function buildDynamicDraftCards(record: AnalysisRecord): DraftFlashcard[]
 }
 
 export async function listFlashcards(): Promise<Flashcard[]> {
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return [];
+  }
+
   return handleDb(
     supabase
       .from("flashcards")
       .select("*")
+      .eq("user_id", user.id)
       .order("created_at", { ascending: false })
       .limit(500),
     "تعذّر تحميل البطاقات.",
@@ -348,13 +369,7 @@ export async function listFlashcards(): Promise<Flashcard[]> {
 }
 
 export async function createFlashcard(input: FlashcardInput): Promise<Flashcard> {
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    throw new ApiError("يجب تسجيل الدخول أولاً لحفظ البطاقات.");
-  }
+  const user = await requireUser();
 
   const nowIso = new Date().toISOString();
   const basePayload = {
@@ -416,10 +431,13 @@ export async function updateFlashcard(
     >
   >,
 ): Promise<Flashcard> {
+  const user = await requireUser();
+
   const first = await supabase
     .from("flashcards")
     .update(changes)
     .eq("id", id)
+    .eq("user_id", user.id)
     .select()
     .single();
 
@@ -441,6 +459,7 @@ export async function updateFlashcard(
       .from("flashcards")
       .update(fallbackChanges)
       .eq("id", id)
+      .eq("user_id", user.id)
       .select()
       .single();
 
@@ -454,7 +473,14 @@ export async function updateFlashcard(
 }
 
 export async function deleteFlashcard(id: string): Promise<void> {
-  const { error } = await supabase.from("flashcards").delete().eq("id", id);
+  const user = await requireUser();
+
+  const { error } = await supabase
+    .from("flashcards")
+    .delete()
+    .eq("id", id)
+    .eq("user_id", user.id);
+
   if (error) {
     throw new ApiError("تعذّر حذف البطاقة.");
   }
