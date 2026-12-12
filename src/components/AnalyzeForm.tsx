@@ -10,6 +10,7 @@ import {
   Eraser,
 } from "lucide-react";
 import { analyzeViaApi, type AnalysisMode, type AnalysisRecord } from "@/lib/api";
+import { useSettings } from "@/lib/settings";
 
 const LANGUAGE_OPTIONS = [
   "العربية",
@@ -22,15 +23,18 @@ const LANGUAGE_OPTIONS = [
 
 const SAMPLE_PRESETS = [
   {
-    label: "إنجليزي",
+    arLabel: "إنجليزي",
+    enLabel: "English",
     text: "The teacher let us off with a warning, even though we handed the assignment in late.",
   },
   {
-    label: "Deutsch",
+    arLabel: "Deutsch",
+    enLabel: "Deutsch",
     text: "Heute habe ich den ganzen Morgen Deutsch gelernt und danach einen Spaziergang im Park gemacht.",
   },
   {
-    label: "عربي",
+    arLabel: "عربي",
+    enLabel: "Arabic",
     text: "أنجزت المشروع في موعده المحدد، رغم أن التحديات التقنية كانت كثيرة في البداية.",
   },
 ];
@@ -40,6 +44,8 @@ interface AnalyzeFormProps {
 }
 
 export default function AnalyzeForm({ onAnalyzed }: AnalyzeFormProps) {
+  const { lang } = useSettings();
+
   const [text, setText] = useState("");
   const [language, setLanguage] = useState(LANGUAGE_OPTIONS[0]);
   const [mode, setMode] = useState<AnalysisMode>("auto");
@@ -50,7 +56,11 @@ export default function AnalyzeForm({ onAnalyzed }: AnalyzeFormProps) {
     setError(null);
 
     if (text.trim().length === 0) {
-      setError("الرجاء إدخال نص أو جملة للتحليل.");
+      setError(
+        lang === "ar"
+          ? "الرجاء إدخال نص أو جملة للتحليل."
+          : "Please enter a text or sentence to analyze.",
+      );
       return;
     }
 
@@ -59,7 +69,13 @@ export default function AnalyzeForm({ onAnalyzed }: AnalyzeFormProps) {
       const record = await analyzeViaApi(text.trim(), language, mode);
       onAnalyzed(record);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "حدث خطأ غير متوقع.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : lang === "ar"
+            ? "حدث خطأ غير متوقع."
+            : "An unexpected error occurred.",
+      );
     } finally {
       setLoading(false);
     }
@@ -83,9 +99,9 @@ export default function AnalyzeForm({ onAnalyzed }: AnalyzeFormProps) {
         <div className="flex items-center justify-between gap-2 mb-2">
           <label
             htmlFor="input-text"
-            className="block text-sm font-medium text-slate-700"
+            className="block text-sm font-medium text-slate-700 dark:text-slate-200"
           >
-            النص أو الجملة
+            {lang === "ar" ? "النص أو الجملة" : "Text or Sentence"}
           </label>
           {text.length > 0 && !loading && (
             <button
@@ -94,10 +110,10 @@ export default function AnalyzeForm({ onAnalyzed }: AnalyzeFormProps) {
                 setText("");
                 setError(null);
               }}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             >
               <Eraser className="h-3.5 w-3.5" />
-              مسح
+              {lang === "ar" ? "مسح" : "Clear"}
             </button>
           )}
         </div>
@@ -109,28 +125,32 @@ export default function AnalyzeForm({ onAnalyzed }: AnalyzeFormProps) {
           onKeyDown={handleKeyDown}
           rows={5}
           maxLength={4000}
-          placeholder="الصق هنا جملة أو فقرة تريد فهمها في سياقها… (Ctrl + Enter للتحليل)"
-          className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-slate-900 placeholder:text-slate-400 shadow-sm focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition resize-y"
+          placeholder={
+            lang === "ar"
+              ? "الصق هنا جملة أو فقرة تريد فهمها في سياقها… (Ctrl + Enter للتحليل)"
+              : "Paste a sentence or paragraph to understand in context… (Ctrl + Enter to analyze)"
+          }
+          className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-slate-900 placeholder:text-slate-400 shadow-sm focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition resize-y dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:placeholder:text-slate-500"
           dir="auto"
         />
 
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 dark:text-slate-500">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-slate-500 font-medium">
-              <RotateCcw className="h-3.5 w-3.5 text-teal-600" />
-              نصوص جاهزة:
+            <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 font-medium">
+              <RotateCcw className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+              {lang === "ar" ? "نصوص جاهزة:" : "Sample texts:"}
             </span>
             {SAMPLE_PRESETS.map((preset) => (
               <button
-                key={preset.label}
+                key={preset.text}
                 type="button"
                 onClick={() => {
                   setText(preset.text);
                   setError(null);
                 }}
-                className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-teal-700 transition hover:border-teal-300 hover:bg-teal-50"
+                className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-teal-700 transition hover:border-teal-300 hover:bg-teal-50 dark:border-slate-700 dark:bg-slate-800 dark:text-teal-300 dark:hover:border-teal-700 dark:hover:bg-teal-950/60"
               >
-                {preset.label}
+                {lang === "ar" ? preset.arLabel : preset.enLabel}
               </button>
             ))}
           </div>
@@ -142,47 +162,53 @@ export default function AnalyzeForm({ onAnalyzed }: AnalyzeFormProps) {
         <div>
           <label
             htmlFor="target-language"
-            className="flex items-center gap-1.5 text-sm font-medium text-slate-700 mb-2"
+            className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 mb-2"
           >
-            <Languages className="h-4 w-4 text-teal-600" />
-            لغة الشرح
+            <Languages className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+            {lang === "ar" ? "لغة الشرح" : "Explanation Language"}
           </label>
           <select
             id="target-language"
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
-            className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-slate-900 shadow-sm focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition"
+            className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-slate-900 shadow-sm focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition dark:border-slate-700 dark:bg-slate-800/80 dark:text-white"
           >
-            {LANGUAGE_OPTIONS.map((lang) => (
-              <option key={lang} value={lang}>
-                {lang}
+            {LANGUAGE_OPTIONS.map((itemLang) => (
+              <option key={itemLang} value={itemLang}>
+                {itemLang}
               </option>
             ))}
           </select>
         </div>
 
         <div>
-          <span className="flex items-center gap-1.5 text-sm font-medium text-slate-700 mb-2">
-            وضع التحليل
+          <span className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 mb-2">
+            {lang === "ar" ? "وضع التحليل" : "Analysis Mode"}
           </span>
           <div
-            className="grid grid-cols-2 gap-1 rounded-xl border border-slate-300 bg-slate-100 p-1"
+            className="grid grid-cols-2 gap-1 rounded-xl border border-slate-300 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800"
             role="group"
-            aria-label="وضع التحليل"
+            aria-label={lang === "ar" ? "وضع التحليل" : "Analysis Mode"}
           >
             {(
               [
                 {
                   value: "auto" as const,
-                  label: "ربط حقيقي",
+                  label: lang === "ar" ? "ربط حقيقي" : "Live AI",
                   icon: Zap,
-                  hint: "يستخدم المفتاح المتاح، ويتحول تلقائياً للتجريبي عند الفشل",
+                  hint:
+                    lang === "ar"
+                      ? "يستخدم المفتاح المتاح، ويتحول تلقائياً للتجريبي عند الفشل"
+                      : "Uses available API key and falls back to demo on failure",
                 },
                 {
                   value: "demo" as const,
-                  label: "تجريبي",
+                  label: lang === "ar" ? "تجريبي" : "Demo",
                   icon: FlaskConical,
-                  hint: "قالب محلي ثابت دون اتصال بمزود ذكاء اصطناعي",
+                  hint:
+                    lang === "ar"
+                      ? "قالب محلي ثابت دون اتصال بمزود ذكاء اصطناعي"
+                      : "Static local template without calling an AI provider",
                 },
               ]
             ).map(({ value, label, icon: Icon, hint }) => (
@@ -194,8 +220,8 @@ export default function AnalyzeForm({ onAnalyzed }: AnalyzeFormProps) {
                 onClick={() => setMode(value)}
                 className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
                   mode === value
-                    ? "bg-white text-teal-700 shadow-sm"
-                    : "text-slate-500 hover:text-slate-800"
+                    ? "bg-white text-teal-700 shadow-sm dark:bg-slate-900 dark:text-teal-300"
+                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                 }`}
               >
                 <Icon className="h-4 w-4" />
@@ -209,7 +235,7 @@ export default function AnalyzeForm({ onAnalyzed }: AnalyzeFormProps) {
       {error && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+          className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
         >
           <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
           <span>{error}</span>
@@ -224,12 +250,12 @@ export default function AnalyzeForm({ onAnalyzed }: AnalyzeFormProps) {
         {loading ? (
           <>
             <Loader2 className="h-5 w-5 animate-spin" />
-            جارٍ التحليل…
+            {lang === "ar" ? "جارٍ التحليل…" : "Analyzing…"}
           </>
         ) : (
           <>
             <Sparkles className="h-5 w-5" />
-            حلّل النص
+            {lang === "ar" ? "حلّل النص" : "Analyze Text"}
           </>
         )}
       </button>

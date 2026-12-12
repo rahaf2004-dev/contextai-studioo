@@ -28,18 +28,29 @@ import {
   type Flashcard,
 } from "@/lib/api";
 import { speakText, stopSpeaking } from "@/lib/speech";
+import { useSettings, type TranslationDict } from "@/lib/settings";
 
-const STATUS_META: Record<CardStatus, { label: string; classes: string }> = {
-  new: { label: "جديدة", classes: "bg-sky-100 text-sky-800 border-sky-200" },
-  learning: {
-    label: "قيد التعلم",
-    classes: "bg-amber-100 text-amber-800 border-amber-200",
-  },
-  mastered: {
-    label: "متقنة",
-    classes: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  },
-};
+function getStatusMeta(
+  t: TranslationDict,
+): Record<CardStatus, { label: string; classes: string }> {
+  return {
+    new: {
+      label: t.statusNew,
+      classes:
+        "bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800/70",
+    },
+    learning: {
+      label: t.statusLearning,
+      classes:
+        "bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/70 dark:text-amber-300 dark:border-amber-800/70",
+    },
+    mastered: {
+      label: t.statusMastered,
+      classes:
+        "bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-800/70",
+    },
+  };
+}
 
 const STATUS_ORDER: CardStatus[] = ["new", "learning", "mastered"];
 
@@ -57,35 +68,36 @@ const safeStatus = (status: unknown): CardStatus =>
     ? status
     : "new";
 
-function formatIntervalHint(days: number): string {
-  if (days <= 0) return "اليوم";
-  if (days === 1) return "غداً";
-  return `بعد ${days} أيام`;
+function formatIntervalHint(days: number, t: TranslationDict): string {
+  if (days <= 0) return t.todayHint;
+  if (days === 1) return t.tomorrowHint;
+  return t.inDays(days);
 }
 
 function formatDueBadge(
   card: Flashcard,
+  t: TranslationDict,
   nowMs: number = Date.now(),
 ): {
   label: string;
   isDue: boolean;
 } {
   if (isCardDueForReview(card, nowMs)) {
-    return { label: "مستحقة اليوم", isDue: true };
+    return { label: t.dueToday, isDue: true };
   }
   if (!card.next_review_at) {
-    return { label: "مستحقة اليوم", isDue: true };
+    return { label: t.dueToday, isDue: true };
   }
   const targetMs = Date.parse(card.next_review_at);
   if (Number.isNaN(targetMs)) {
-    return { label: "مجدولة", isDue: false };
+    return { label: t.scheduled, isDue: false };
   }
   const diffDays = Math.max(
     1,
     Math.round((targetMs - nowMs) / (1000 * 60 * 60 * 24)),
   );
   return {
-    label: diffDays === 1 ? "بعد يوم" : `بعد ${diffDays} أيام`,
+    label: diffDays === 1 ? t.inOneDay : t.inDays(diffDays),
     isDue: false,
   };
 }
@@ -115,7 +127,7 @@ function SpeakButton({
   id,
   activeId,
   setActiveId,
-  label = "استماع",
+  label,
 }: {
   text: string;
   id: string;
@@ -123,6 +135,8 @@ function SpeakButton({
   setActiveId: (next: string | null) => void;
   label?: string;
 }) {
+  const { t } = useSettings();
+  const resolvedLabel = label ?? t.listen;
   const isSpeaking = activeId === id;
 
   function handleToggle() {
@@ -150,26 +164,28 @@ function SpeakButton({
       disabled={!text}
       className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition disabled:opacity-40 ${
         isSpeaking
-          ? "bg-teal-100 text-teal-800"
-          : "text-slate-600 hover:bg-slate-100"
+          ? "bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300"
+          : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
       }`}
     >
       {isSpeaking ? (
         <>
           <Square className="h-3.5 w-3.5 fill-current" />
-          <span>إيقاف</span>
+          <span>{t.stop}</span>
         </>
       ) : (
         <>
-          <Volume2 className="h-3.5 w-3.5 text-teal-600" />
-          <span>{label}</span>
+          <Volume2 className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+          <span>{resolvedLabel}</span>
         </>
       )}
     </button>
   );
 }
 
-function CopyButton({ text, label = "نسخ" }: { text: string; label?: string }) {
+function CopyButton({ text, label }: { text: string; label?: string }) {
+  const { t } = useSettings();
+  const resolvedLabel = label ?? t.copy;
   const [copied, setCopied] = useState(false);
 
   async function handleCopy() {
@@ -188,17 +204,19 @@ function CopyButton({ text, label = "نسخ" }: { text: string; label?: string }
       type="button"
       onClick={handleCopy}
       disabled={!text}
-      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:opacity-40"
+      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
     >
       {copied ? (
         <>
-          <Check className="h-3.5 w-3.5 text-emerald-600" />
-          <span className="text-emerald-700">تم النسخ</span>
+          <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+          <span className="text-emerald-700 dark:text-emerald-300">
+            {t.copied}
+          </span>
         </>
       ) : (
         <>
           <Copy className="h-3.5 w-3.5" />
-          <span>{label}</span>
+          <span>{resolvedLabel}</span>
         </>
       )}
     </button>
@@ -209,11 +227,16 @@ function StudyDeckModal({
   cards,
   onClose,
   onUpdate,
+  onError,
 }: {
   cards: Flashcard[];
   onClose: () => void;
   onUpdate: (id: string, changes: Partial<Flashcard>) => Promise<void>;
+  onError?: (msg: string | null) => void;
 }) {
+  const { lang, t } = useSettings();
+  const statusMeta = useMemo(() => getStatusMeta(t), [t]);
+
   const [deck, setDeck] = useState<Flashcard[]>(() =>
     Array.isArray(cards) ? cards : [],
   );
@@ -270,6 +293,7 @@ function StudyDeckModal({
     stopSpeaking();
     setSpeakingId(null);
     setBusy(true);
+    onError?.(null);
     try {
       const schedule = calculateNextReview(current, status);
       const nextChanges: Partial<Flashcard> = {
@@ -284,6 +308,14 @@ function StudyDeckModal({
       );
       setShowBack(false);
       setIndex((prev) => (prev + 1 < deck.length ? prev + 1 : 0));
+    } catch (err) {
+      onError?.(
+        err instanceof Error
+          ? err.message
+          : lang === "ar"
+            ? "تعذّر تحديث حالة البطاقة."
+            : "Failed to update card status.",
+      );
     } finally {
       setBusy(false);
     }
@@ -326,32 +358,34 @@ function StudyDeckModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="وضع المراجعة التفاعلي"
+      aria-label={t.studySessionTitle}
       className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
     >
-      <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl space-y-5">
+      <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl space-y-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
             <div className="flex items-center gap-2 flex-wrap">
-              <GraduationCap className="h-5 w-5 text-teal-600" />
-              <h2 className="font-bold text-slate-900">جلسة مراجعة البطاقات</h2>
-              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+              <GraduationCap className="h-5 w-5 text-teal-600 dark:text-teal-400" />
+              <h2 className="font-bold text-slate-900 dark:text-white">
+                {t.studySessionTitle}
+              </h2>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                 {safeIndex + 1} / {deck.length}
               </span>
               <span
-                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${STATUS_META[currentStatus].classes}`}
+                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusMeta[currentStatus].classes}`}
               >
-                {STATUS_META[currentStatus].label}
+                {statusMeta[currentStatus].label}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={handleShuffle}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <Shuffle className="h-3.5 w-3.5" />
-                خلط
+                {t.shuffle}
               </button>
               <button
                 type="button"
@@ -359,15 +393,15 @@ function StudyDeckModal({
                   stopSpeaking();
                   onClose();
                 }}
-                aria-label="إغلاق جلسة المراجعة"
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                aria-label={t.cancel}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
           </div>
 
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
             <div
               className="h-full bg-teal-600 transition-all duration-300"
               style={{ width: `${progressPct}%` }}
@@ -375,11 +409,11 @@ function StudyDeckModal({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5 min-h-[180px] flex flex-col justify-between space-y-4">
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5 min-h-[180px] flex flex-col justify-between space-y-4 dark:border-slate-800 dark:bg-slate-950/60">
           <div className="space-y-2" dir="auto">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-700">
-                الوجه
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-700 dark:text-teal-400">
+                {t.frontLabel}
               </span>
               <div className="flex items-center gap-1">
                 <SpeakButton
@@ -391,16 +425,19 @@ function StudyDeckModal({
                 <CopyButton text={currentFront} />
               </div>
             </div>
-            <p className="text-base font-semibold text-slate-900 leading-relaxed whitespace-pre-line">
+            <p className="text-base font-semibold text-slate-900 dark:text-white leading-relaxed whitespace-pre-line">
               {currentFront}
             </p>
           </div>
 
           {showBack ? (
-            <div className="border-t border-slate-200 pt-3 space-y-2" dir="auto">
+            <div
+              className="border-t border-slate-200 pt-3 space-y-2 dark:border-slate-800"
+              dir="auto"
+            >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  الظهر والشرح
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  {t.backLabel}
                 </span>
                 <div className="flex items-center gap-1">
                   <SpeakButton
@@ -412,11 +449,11 @@ function StudyDeckModal({
                   <CopyButton text={currentBack} />
                 </div>
               </div>
-              <p className="text-sm text-slate-800 whitespace-pre-line leading-relaxed">
+              <p className="text-sm text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
                 {currentBack}
               </p>
               {currentContext && (
-                <p className="rounded-lg bg-white px-3 py-2 text-xs text-slate-500 border border-slate-200/70 whitespace-pre-line">
+                <p className="rounded-lg bg-white px-3 py-2 text-xs text-slate-500 border border-slate-200/70 whitespace-pre-line dark:bg-slate-900 dark:text-slate-400 dark:border-slate-800">
                   {currentContext}
                 </p>
               )}
@@ -425,20 +462,18 @@ function StudyDeckModal({
             <button
               type="button"
               onClick={() => setShowBack(true)}
-              className="self-start inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              className="self-start inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-teal-600 dark:hover:bg-teal-700"
             >
               <Eye className="h-3.5 w-3.5" />
-              إظهار الإجابة (Space)
+              {t.showAnswer}
             </button>
           )}
         </div>
 
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span className="font-medium">
-              قيّم إتقانك للانتقال للبطاقة التالية:
-            </span>
-            <span className="hidden sm:inline">اختصارات: 1 / 2 / 3</span>
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-medium">{t.ratePrompt}</span>
+            <span className="hidden sm:inline">{t.shortcutsHint}</span>
           </div>
           <div className="grid grid-cols-3 gap-2">
             {STATUS_ORDER.map((status, idx) => {
@@ -449,13 +484,13 @@ function StudyDeckModal({
                   type="button"
                   disabled={busy}
                   onClick={() => handleRate(status)}
-                  className={`flex flex-col items-center rounded-xl border px-3 py-2 text-xs font-semibold transition hover:opacity-90 disabled:opacity-60 ${STATUS_META[status].classes}`}
+                  className={`flex flex-col items-center rounded-xl border px-3 py-2 text-xs font-semibold transition hover:opacity-90 disabled:opacity-60 ${statusMeta[status].classes}`}
                 >
                   <span>
-                    {STATUS_META[status].label} ({idx + 1})
+                    {statusMeta[status].label} ({idx + 1})
                   </span>
                   <span className="text-[10px] opacity-80 mt-0.5">
-                    {formatIntervalHint(preview.interval_days)}
+                    {formatIntervalHint(preview.interval_days, t)}
                   </span>
                 </button>
               );
@@ -473,11 +508,16 @@ function FlashcardRow({
   onDelete,
   speakingId,
   setSpeakingId,
+  onError,
 }: Pick<FlashcardListProps, "onUpdate" | "onDelete"> & {
   card: Flashcard;
   speakingId: string | null;
   setSpeakingId: (next: string | null) => void;
+  onError: (msg: string | null) => void;
 }) {
+  const { lang, dir, t } = useSettings();
+  const statusMeta = useMemo(() => getStatusMeta(t), [t]);
+
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [front, setFront] = useState(() => safeStr(card?.front));
@@ -492,6 +532,7 @@ function FlashcardRow({
   async function handleStatusChange(status: CardStatus) {
     if (!card?.id || busy) return;
     setBusy(true);
+    onError(null);
     try {
       const schedule = calculateNextReview(card, status);
       await onUpdate(card.id, {
@@ -500,6 +541,14 @@ function FlashcardRow({
         ease_factor: schedule.ease_factor,
         next_review_at: schedule.next_review_at,
       });
+    } catch (err) {
+      onError(
+        err instanceof Error
+          ? err.message
+          : lang === "ar"
+            ? "تعذّر تحديث حالة البطاقة."
+            : "Failed to update card status.",
+      );
     } finally {
       setBusy(false);
     }
@@ -511,9 +560,18 @@ function FlashcardRow({
     const cleanBack = safeTrim(back);
     if (cleanFront.length === 0 || cleanBack.length === 0) return;
     setBusy(true);
+    onError(null);
     try {
       await onUpdate(card.id, { front: cleanFront, back: cleanBack });
       setEditing(false);
+    } catch (err) {
+      onError(
+        err instanceof Error
+          ? err.message
+          : lang === "ar"
+            ? "تعذّر حفظ التعديل."
+            : "Failed to save changes.",
+      );
     } finally {
       setBusy(false);
     }
@@ -522,16 +580,25 @@ function FlashcardRow({
   async function handleDelete() {
     if (!card?.id || busy) return;
     setBusy(true);
+    onError(null);
     try {
       await onDelete(card.id);
+    } catch (err) {
+      onError(
+        err instanceof Error
+          ? err.message
+          : lang === "ar"
+            ? "تعذّر حذف البطاقة."
+            : "Failed to delete card.",
+      );
     } finally {
       setBusy(false);
     }
   }
 
   const cardStatus = safeStatus(card?.status);
-  const meta = STATUS_META[cardStatus];
-  const dueBadge = formatDueBadge(card);
+  const meta = statusMeta[cardStatus];
+  const dueBadge = formatDueBadge(card, t);
   const cardFront = safeStr(card?.front);
   const cardBack = safeStr(card?.back);
   const cardContext = safeTrim(card?.context_text);
@@ -539,14 +606,19 @@ function FlashcardRow({
   const rowKey = card?.id || cardFront;
 
   return (
-    <li className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+    <li className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-right hover:bg-slate-50 transition"
+        className={`flex w-full items-center justify-between gap-3 px-4 py-3.5 hover:bg-slate-50 transition dark:hover:bg-slate-800/60 ${
+          dir === "rtl" ? "text-right" : "text-left"
+        }`}
       >
         <span className="flex-1 min-w-0">
-          <span className="block truncate font-medium text-slate-900" dir="auto">
+          <span
+            className="block truncate font-medium text-slate-900 dark:text-white"
+            dir="auto"
+          >
             {cardFront}
           </span>
           <span className="mt-1 flex flex-wrap items-center gap-2">
@@ -558,8 +630,8 @@ function FlashcardRow({
             <span
               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
                 dueBadge.isDue
-                  ? "border-teal-200 bg-teal-50 text-teal-800"
-                  : "border-slate-200 bg-slate-50 text-slate-600"
+                  ? "border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-800/70 dark:bg-teal-950/70 dark:text-teal-300"
+                  : "border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
               }`}
             >
               <CalendarClock className="h-3 w-3" />
@@ -568,7 +640,7 @@ function FlashcardRow({
             {tags.slice(0, 2).map((tag) => (
               <span
                 key={tag}
-                className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600"
+                className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
               >
                 {tag}
               </span>
@@ -583,23 +655,23 @@ function FlashcardRow({
       </button>
 
       {expanded && (
-        <div className="border-t border-slate-100 px-4 py-4 space-y-4">
+        <div className="border-t border-slate-100 px-4 py-4 space-y-4 dark:border-slate-800">
           {editing ? (
             <div className="space-y-3">
               <textarea
                 value={front}
                 onChange={(e) => setFront(e.target.value)}
                 rows={2}
-                aria-label="وجه البطاقة"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+                aria-label={t.frontLabel}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 dir="auto"
               />
               <textarea
                 value={back}
                 onChange={(e) => setBack(e.target.value)}
                 rows={3}
-                aria-label="ظهر البطاقة"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+                aria-label={t.backLabel}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 dir="auto"
               />
               <div className="flex gap-2">
@@ -610,7 +682,7 @@ function FlashcardRow({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:opacity-60"
                 >
                   <Check className="h-4 w-4" />
-                  احفظ التعديل
+                  {t.saveEdit}
                 </button>
                 <button
                   type="button"
@@ -619,17 +691,17 @@ function FlashcardRow({
                     setFront(cardFront);
                     setBack(cardBack);
                   }}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
-                  إلغاء
+                  {t.cancel}
                 </button>
               </div>
             </div>
           ) : (
             <div className="space-y-2" dir="auto">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-400">
-                  الشرح والإجابة
+                <span className="text-xs font-medium text-slate-400 dark:text-slate-500">
+                  {t.answerAndExplanation}
                 </span>
                 <div className="flex flex-wrap items-center gap-1">
                   <SpeakButton
@@ -637,24 +709,24 @@ function FlashcardRow({
                     id={`row-front-${rowKey}`}
                     activeId={speakingId}
                     setActiveId={setSpeakingId}
-                    label="نطق الوجه"
+                    label={t.speakFront}
                   />
                   <SpeakButton
                     text={cardBack}
                     id={`row-back-${rowKey}`}
                     activeId={speakingId}
                     setActiveId={setSpeakingId}
-                    label="نطق الظهر"
+                    label={t.speakBack}
                   />
-                  <CopyButton text={cardFront} label="نسخ الوجه" />
-                  <CopyButton text={cardBack} label="نسخ الظهر" />
+                  <CopyButton text={cardFront} label={t.copyFront} />
+                  <CopyButton text={cardBack} label={t.copyBack} />
                 </div>
               </div>
-              <p className="text-slate-900 whitespace-pre-line leading-relaxed">
+              <p className="text-slate-900 dark:text-slate-100 whitespace-pre-line leading-relaxed">
                 {cardBack}
               </p>
               {cardContext && (
-                <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-500 italic leading-relaxed whitespace-pre-line">
+                <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-500 italic leading-relaxed whitespace-pre-line dark:bg-slate-800/70 dark:text-slate-400">
                   {cardContext}
                 </p>
               )}
@@ -663,7 +735,7 @@ function FlashcardRow({
                   {tags.map((tag) => (
                     <span
                       key={tag}
-                      className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-medium text-teal-800"
+                      className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-medium text-teal-800 dark:bg-teal-950/60 dark:border-teal-800/70 dark:text-teal-300"
                     >
                       {tag}
                     </span>
@@ -673,9 +745,9 @@ function FlashcardRow({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-            <span className="text-xs font-medium text-slate-500">
-              حالة المراجعة:
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {t.reviewStatusLabel}
             </span>
             {STATUS_ORDER.map((status) => {
               const preview = calculateNextReview(card, status);
@@ -685,15 +757,14 @@ function FlashcardRow({
                   type="button"
                   disabled={busy}
                   onClick={() => handleStatusChange(status)}
-                  title={`الموعد التالي: ${formatIntervalHint(preview.interval_days)}`}
                   className={`rounded-full border px-2.5 py-1 text-xs font-medium transition hover:opacity-90 ${
                     cardStatus === status
-                      ? STATUS_META[status].classes
-                      : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                      ? statusMeta[status].classes
+                      : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700/70"
                   }`}
                 >
-                  {STATUS_META[status].label} ·{" "}
-                  {formatIntervalHint(preview.interval_days)}
+                  {statusMeta[status].label} ·{" "}
+                  {formatIntervalHint(preview.interval_days, t)}
                 </button>
               );
             })}
@@ -701,19 +772,19 @@ function FlashcardRow({
             <button
               type="button"
               onClick={() => setEditing((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100"
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              {editing ? "إغلاق التعديل" : "تعديل"}
+              {editing ? t.closeEdit : t.edit}
             </button>
             <button
               type="button"
               onClick={handleDelete}
               disabled={busy}
-              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-60"
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-60 dark:text-red-400 dark:hover:bg-red-950/60"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              حذف
+              {t.delete}
             </button>
           </div>
         </div>
@@ -731,6 +802,9 @@ export default function FlashcardList({
   onDelete,
   onNewCard,
 }: FlashcardListProps) {
+  const { dir, t } = useSettings();
+  const statusMeta = useMemo(() => getStatusMeta(t), [t]);
+
   const safeCards = useMemo(
     () => (Array.isArray(cards) ? cards : []),
     [cards],
@@ -796,7 +870,7 @@ export default function FlashcardList({
         front.includes(q) ||
         back.includes(q) ||
         contextText.includes(q) ||
-        tags.some((t) => t.toLowerCase().includes(q))
+        tags.some((tag) => tag.toLowerCase().includes(q))
       );
     });
   }, [safeCards, query, statusFilter, selectedTag]);
@@ -808,8 +882,8 @@ export default function FlashcardList({
         const front = safeStr(c?.front);
         const back = safeStr(c?.back).replace(/\n+/g, " | ");
         const tags = safeTags(c?.tags);
-        return `### ${i + 1}. ${front}\n- **الحالة:** ${STATUS_META[st].label}\n- **الإجابة / الشرح:** ${back}${
-          tags.length ? `\n- **الوسوم:** ${tags.join(", ")}` : ""
+        return `### ${i + 1}. ${front}\n- **${t.reviewStatusLabel}** ${statusMeta[st].label}\n- **${t.answerAndExplanation}:** ${back}${
+          tags.length ? `\n- **${t.tagsLabel}** ${tags.join(", ")}` : ""
         }`;
       })
       .join("\n\n");
@@ -826,16 +900,16 @@ export default function FlashcardList({
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center gap-2 py-16 text-slate-500">
+      <div className="flex items-center justify-center gap-2 py-16 text-slate-500 dark:text-slate-400">
         <Loader2 className="h-5 w-5 animate-spin" />
-        جارٍ تحميل البطاقات…
+        {t.loadingCards}
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="space-y-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+      <div className="space-y-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300">
         <div className="flex items-start gap-2">
           <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
           <span>{error}</span>
@@ -845,7 +919,7 @@ export default function FlashcardList({
           onClick={onReload}
           className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700"
         >
-          أعد المحاولة
+          {t.retry}
         </button>
       </div>
     );
@@ -853,13 +927,13 @@ export default function FlashcardList({
 
   if (safeCards.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-white/60 px-6 py-12 text-center">
-        <Layers className="mx-auto h-10 w-10 text-slate-300" />
-        <p className="mt-3 font-medium text-slate-700">
-          لا توجد بطاقات محفوظة بعد
+      <div className="rounded-xl border border-dashed border-slate-300 bg-white/60 px-6 py-12 text-center dark:border-slate-800 dark:bg-slate-900/60">
+        <Layers className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-600" />
+        <p className="mt-3 font-medium text-slate-700 dark:text-slate-200">
+          {t.noCardsTitle}
         </p>
-        <p className="mt-1 text-sm text-slate-500">
-          حلّل نصاً ثم احفظ بطاقة مراجعة لتظهر هنا.
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          {t.noCardsHint}
         </p>
         <button
           type="button"
@@ -867,7 +941,7 @@ export default function FlashcardList({
           className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-teal-700"
         >
           <Plus className="h-4 w-4" />
-          ابدأ بتحليل نص
+          {t.startAnalyzeBtn}
         </button>
       </div>
     );
@@ -875,16 +949,39 @@ export default function FlashcardList({
 
   return (
     <div className="space-y-4">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+      {actionError && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            aria-label={t.cancel}
+            className="rounded p-1 hover:bg-red-100 dark:hover:bg-red-900/50"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="h-4 w-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search
+              className={`h-4 w-4 text-slate-400 absolute top-1/2 -translate-y-1/2 pointer-events-none ${
+                dir === "rtl" ? "right-3" : "left-3"
+              }`}
+            />
             <input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="ابحث في البطاقات أو الوسوم أو السياق…"
-              className="w-full rounded-lg border border-slate-200 bg-slate-50/70 pr-9 pl-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+              placeholder={t.searchPlaceholder}
+              className={`w-full rounded-lg border border-slate-200 bg-slate-50/70 py-2 text-sm text-slate-900 focus:border-teal-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800/70 dark:text-white dark:focus:bg-slate-800 ${
+                dir === "rtl" ? "pr-9 pl-3" : "pl-9 pr-3"
+              }`}
             />
           </div>
           <div className="flex items-center gap-1.5">
@@ -899,14 +996,14 @@ export default function FlashcardList({
               className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-teal-700 disabled:opacity-50"
             >
               <GraduationCap className="h-4 w-4" />
-              وضع المراجعة ({filteredCards.length})
+              {t.studyMode} ({filteredCards.length})
             </button>
             <button
               type="button"
               onClick={handleExportMarkdown}
               disabled={filteredCards.length === 0}
-              title="تصدير Markdown"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+              title="Markdown"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <Download className="h-3.5 w-3.5" />
               MD
@@ -915,8 +1012,8 @@ export default function FlashcardList({
               type="button"
               onClick={handleExportJson}
               disabled={filteredCards.length === 0}
-              title="تصدير JSON"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+              title="JSON"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <Download className="h-3.5 w-3.5" />
               JSON
@@ -927,11 +1024,17 @@ export default function FlashcardList({
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              { id: "all", label: `الكل (${counts.all})` },
-              { id: "due", label: `مستحقة اليوم (${counts.due})` },
-              { id: "new", label: `جديدة (${counts.new})` },
-              { id: "learning", label: `قيد التعلم (${counts.learning})` },
-              { id: "mastered", label: `متقنة (${counts.mastered})` },
+              { id: "all", label: `${t.allFilter} (${counts.all})` },
+              { id: "due", label: `${t.dueFilter} (${counts.due})` },
+              { id: "new", label: `${t.newFilter} (${counts.new})` },
+              {
+                id: "learning",
+                label: `${t.learningFilter} (${counts.learning})`,
+              },
+              {
+                id: "mastered",
+                label: `${t.masteredFilter} (${counts.mastered})`,
+              },
             ] as const
           ).map((item) => (
             <button
@@ -940,8 +1043,8 @@ export default function FlashcardList({
               onClick={() => setStatusFilter(item.id)}
               className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                 statusFilter === item.id
-                  ? "bg-slate-900 text-white"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
+                  ? "bg-slate-900 text-white dark:bg-teal-600 dark:text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200/70 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
               }`}
             >
               {item.label}
@@ -950,105 +1053,66 @@ export default function FlashcardList({
         </div>
 
         {availableTags.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 dark:text-slate-500">
               <Tag className="h-3 w-3" />
-              الوسوم:
+              {t.tagsLabel}
             </span>
-            {availableTags.map((tag) => {
-              const active = selectedTag === tag;
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => setSelectedTag(active ? null : tag)}
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
-                    active
-                      ? "border-teal-600 bg-teal-600 text-white"
-                      : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
-                  }`}
-                >
-                  {tag}
-                </button>
-              );
-            })}
+            {availableTags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() =>
+                  setSelectedTag((prev) => (prev === tag ? null : tag))
+                }
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                  selectedTag === tag
+                    ? "bg-teal-600 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200/70 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                }`}
+              >
+                {tag}
+              </button>
+            ))}
             {selectedTag && (
               <button
                 type="button"
                 onClick={() => setSelectedTag(null)}
-                className="text-[11px] text-teal-700 hover:underline"
+                className="text-[11px] text-red-600 hover:underline dark:text-red-400"
               >
-                إلغاء الوسم
+                {t.clearTag}
               </button>
             )}
           </div>
         )}
       </div>
 
-      {actionError && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-        >
-          <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
-          <span>{actionError}</span>
-        </div>
-      )}
-
       {filteredCards.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 px-6 py-10 text-center text-sm text-slate-500">
-          لا توجد بطاقات مطابقة للبحث أو الفلتر الحالي.
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white/60 px-6 py-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
+          {t.noMatchingCards}
         </div>
       ) : (
-        <ul className="space-y-3">
-          {filteredCards.map((card, idx) => (
+        <ul className="space-y-2.5">
+          {filteredCards.map((card, index) => (
             <FlashcardRow
-              key={card?.id || idx}
+              key={card.id || `${safeStr(card.front)}-${index}`}
               card={card}
+              onUpdate={onUpdate}
+              onDelete={onDelete}
               speakingId={speakingId}
               setSpeakingId={setSpeakingId}
-              onUpdate={async (id, changes) => {
-                setActionError(null);
-                try {
-                  await onUpdate(id, changes);
-                } catch (err) {
-                  setActionError(
-                    err instanceof Error ? err.message : "تعذّر تحديث البطاقة.",
-                  );
-                }
-              }}
-              onDelete={async (id) => {
-                setActionError(null);
-                try {
-                  await onDelete(id);
-                } catch (err) {
-                  setActionError(
-                    err instanceof Error ? err.message : "تعذّر حذف البطاقة.",
-                  );
-                }
-              }}
+              onError={setActionError}
             />
           ))}
         </ul>
       )}
 
-      {studying && (
+      {studying && filteredCards.length > 0 && (
         <StudyDeckModal
           cards={filteredCards}
-          onClose={() => {
-            stopSpeaking();
-            setStudying(false);
-          }}
-          onUpdate={async (id, changes) => {
-            setActionError(null);
-            try {
-              await onUpdate(id, changes);
-            } catch (err) {
-              setActionError(
-                err instanceof Error ? err.message : "تعذّر تحديث البطاقة.",
-              );
-            }
-          }}
+          onClose={() => setStudying(false)}
+          onUpdate={onUpdate}
+          onError={setActionError}
         />
       )}
     </div>
